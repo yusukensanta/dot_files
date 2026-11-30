@@ -206,15 +206,53 @@ The abbreviation list is personal too, but needs no fork: override it from
 ## Claude Code (user scope)
 
 `claude/` holds the parts of `~/.claude` worth sharing across machines:
-`CLAUDE.md`, `statusline-command.sh`, and `statusline.json` (just the
-`statusLine` key of `settings.json`). `sync_to_host.sh` copies the first two
-and **merges** the key into `~/.claude/settings.json` with `jq`; everything
-else in that file (permissions, plugins, model, ...) is left exactly as it is,
+`CLAUDE.md`, scripts, skills, the guard hook, `statusline-command.sh`, and
+`statusline.json` (just the `statusLine` key of `settings.json`).
+`sync_to_host.sh` copies the files and **merges** the key into
+`~/.claude/settings.json` with `jq`; everything else in that file (permissions, plugins, model, ...) is left exactly as it is,
 and the previous file is backed up first. `sync_here.sh` does the reverse and
 only ever reads the `statusLine` key out of `settings.json`. Requires `jq`.
 
 This repo is public: keep anything private (tokens, internal hostnames,
 employer details) out of `claude/CLAUDE.md`.
+
+### Push and merge guard (`git_guard`)
+
+`claude/CLAUDE.md` lets agents commit, push and open pull requests on their
+own. `claude/hooks/git_guard.py` is a Claude Code hook that checks each shell
+command first:
+
+| Command | Work repo | Personal repo |
+|---|---|---|
+| Push to the default branch (including force, `--all`, `--mirror`) | denied | asks |
+| Other force-push, remote branch delete, tag push | asks | asks |
+| Merging a pull request, or writing a branch through `gh api` | asks | asks |
+| Other push, commit, pull request creation | allowed as before | allowed as before |
+
+It also asks when it cannot tell what a push would update, for example after a
+branch switch in the same command, or when `origin/HEAD` is unset
+(`git remote set-head origin -a` fixes that).
+
+A repo is personal only when every push URL belongs to an account listed in
+`~/.claude/git-guard.json`; without that file every repo is a work repo. SSH
+host aliases count as their own host.
+
+```json
+{ "personal_accounts": ["github.com/<your-account>"] }
+```
+
+Register it in `~/.claude/settings.json`, only after `sync_to_host.sh` has
+installed the script (a registered but missing script blocks every shell
+command):
+
+```json
+{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+  {"type": "command", "command": "python3 \"$HOME/.claude/hooks/git_guard.py\""}]}]}}
+```
+
+It reads command text, so it catches mistakes but is not a security boundary: a
+push run by another script, piped into a shell, run over SSH or sent with
+`curl` is not seen. Protect important branches on the server too.
 
 ### Parallel sessions with herdr (`hagent`)
 

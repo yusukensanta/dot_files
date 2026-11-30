@@ -1196,6 +1196,56 @@ test_claude_hagent_sync() {
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
+test_claude_git_guard_sync() {
+    local desc="git guard: the hook reaches \$HOME as 755; dry run and SYNC_SKIP=claude write nothing; sync_here pulls back the script but not git-guard.json or other hooks"
+    local work; work="$(mktemp -d)"
+    local repo="$work/repo" good=true home="$work/home" hook=.claude/hooks/git_guard.py
+    mkdir -p "$repo" "$home"
+    cp -R "$SCRIPTS_DIR/../claude" "$repo/claude"
+
+    # push HOME [--dry-run]: run sync_claude_config
+    push() (
+        export HOME="$1"; shift
+        mkdir -p "$HOME"
+        cd "$SCRIPTS_DIR" || exit 1
+        source ./sync_to_host.sh --yes "$@" >/dev/null
+        # shellcheck disable=SC2034  # read by sync_claude_config
+        REPO_DIR="$repo" OS=Darwin
+        sync_claude_config >/dev/null 2>&1
+    )
+    push "$work/dry" --dry-run
+    [[ -z "$(find "$work/dry" -mindepth 1 2>/dev/null)" ]] || { good=false; echo "    dry run wrote files"; }
+
+    push "$home"
+    cmp -s "$repo/claude/hooks/git_guard.py" "$home/$hook" && [[ "$(fmode "$home/$hook")" == "755" ]] || { good=false; echo "    git_guard.py missing or not 755"; }
+    [[ ! -e "$home/.claude/git-guard.json" ]] || { good=false; echo "    per-machine git-guard.json must not be created"; }
+
+    local skipped
+    mkdir -p "$work/skip"
+    skipped="$(cd "$SCRIPTS_DIR" && HOME="$work/skip" SYNC_SKIP=claude bash ./sync_to_host.sh --yes --dry-run 2>&1)"
+    [[ "$skipped" != *git_guard* ]] || { good=false; echo "    SYNC_SKIP=claude still handles the hook"; }
+
+    echo "# edited on host" >> "$home/$hook"; chmod 600 "$home/$hook"
+    echo '{"personal_accounts":["github.com/someone-private"]}' > "$home/.claude/git-guard.json"
+    echo "# not ours" > "$home/.claude/hooks/other-hook.sh"
+    local repo2="$work/repo2"; cp -R "$repo" "$repo2"
+    (
+        export HOME="$home"
+        cd "$SCRIPTS_DIR" || exit 1
+        source ./sync_here.sh --yes >/dev/null
+        # shellcheck disable=SC2034  # read by pull_claude_config
+        REPO_DIR="$repo2"
+        pull_claude_config >/dev/null 2>&1
+    )
+    grep -q '# edited on host' "$repo2/claude/hooks/git_guard.py" 2>/dev/null || { good=false; echo "    claude/hooks/git_guard.py not pulled"; }
+    [[ "$(fmode "$repo2/claude/hooks/git_guard.py")" == "755" ]] || { good=false; echo "    repo mode leaked from host"; }
+    [[ ! -e "$repo2/claude/hooks/other-hook.sh" ]] && ! grep -rq 'someone-private' "$repo2/claude" \
+        || { good=false; echo "    another hook or git-guard.json leaked into repo"; }
+    unset -f push
+    rm -rf "$work"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
 test_claude_statusline_shows_effort() {
     local desc="statusline-command.sh: shows the session's effort level after the model (line 2), nothing when the input has none, and no escape codes from the input"
     local script="$SCRIPTS_DIR/../claude/statusline-command.sh" good=true work out plain
@@ -1262,7 +1312,8 @@ test_claude_repo_files_publishable() {
     local desc="claude/ files exist, are not gitignored, contain no obvious secrets, and the fragment holds only statusLine"
     local root="$SCRIPTS_DIR/.." good=true f
     for f in CLAUDE.md statusline-command.sh statusline.json scripts/usage_report.py skills/usage-tuning/SKILL.md \
-        scripts/hagent.py skills/herdr-agents/SKILL.md systemd/hagent-clean.service systemd/hagent-clean.timer; do
+        scripts/hagent.py skills/herdr-agents/SKILL.md systemd/hagent-clean.service systemd/hagent-clean.timer \
+        hooks/git_guard.py; do
         [[ -s "$root/claude/$f" ]] || { good=false; echo "    missing claude/$f"; continue; }
         if git -C "$root" rev-parse --git-dir >/dev/null 2>&1 && git -C "$root" check-ignore -q "claude/$f"; then good=false; echo "    claude/$f is gitignored"; fi
         ! grep -qE 'sk-ant-|ghp_[A-Za-z0-9]|AKIA[0-9A-Z]{12}|xox[bp]-|BEGIN [A-Z ]*PRIVATE KEY' "$root/claude/$f" || { good=false; echo "    secret-like string in claude/$f"; }
@@ -1274,8 +1325,9 @@ test_claude_repo_files_publishable() {
     if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
         [[ -s "$root/CLAUDE.md" ]] && ! git -C "$root" check-ignore -q CLAUDE.md || { good=false; echo "    project CLAUDE.md missing or gitignored"; }
     fi
+    [[ -x "$root/claude/hooks/git_guard.py" ]] || { good=false; echo "    git_guard.py not executable"; }
     ! grep -qE '/mnt/c/Users/[A-Za-z0-9_.-]+/|/home/[a-z][a-z0-9_-]+/' "$root/claude/scripts/hagent.py" "$root/claude/skills/herdr-agents/SKILL.md" \
-        || { good=false; echo "    personal-looking absolute path in hagent files"; }
+        "$root/claude/hooks/git_guard.py" || { good=false; echo "    personal-looking absolute path in hagent or hook files"; }
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
@@ -1643,6 +1695,7 @@ test_claude_statusline_merge
 test_claude_statusline_extract
 test_claude_sync_round_trip
 test_claude_hagent_sync
+test_claude_git_guard_sync
 test_claude_statusline_shows_effort
 test_claude_statusline_cache_hint
 test_claude_repo_files_publishable

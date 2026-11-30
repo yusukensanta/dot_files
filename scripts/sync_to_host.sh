@@ -193,9 +193,9 @@ write_herdr_skill() {
 
 # Claude Code user-scope config: CLAUDE.md, the statusline script, the
 # usage-tuning script and skill, hagent (script, command link, skill, Linux
-# units, herdr's own skill), and the statusLine key of settings.json (merged
-# with jq — see "CLAUDE CODE" in lib/sync_common.sh; the rest of settings.json
-# is never touched).
+# units, herdr's own skill), the git guard hook, and the statusLine key of
+# settings.json (merged with jq — see "CLAUDE CODE" in lib/sync_common.sh; the
+# rest of settings.json is never touched).
 sync_claude_config() {
     local claude_dir="$HOME/.claude" unit_dir="$HOME/.config/systemd/user" unit
     sync_file "$REPO_DIR/claude/CLAUDE.md" "$claude_dir/CLAUDE.md" "claude/CLAUDE.md"
@@ -217,6 +217,9 @@ sync_claude_config() {
         done
     fi
     write_herdr_skill "$claude_dir/skills/herdr/SKILL.md" || FAILURES=$((FAILURES + 1))
+    # The push and merge guard hook. Registering it in settings.json and naming
+    # personal accounts (~/.claude/git-guard.json) are per machine (see README).
+    sync_file "$REPO_DIR/claude/hooks/git_guard.py" "$claude_dir/hooks/git_guard.py" "claude/hooks/git_guard.py"
     # rsync -a carries the source's mode over; pin the intended ones.
     if ! $DRY_RUN; then
         [[ -f "$claude_dir/CLAUDE.md" ]] && chmod 644 "$claude_dir/CLAUDE.md"
@@ -225,6 +228,7 @@ sync_claude_config() {
         [[ -f "$claude_dir/skills/usage-tuning/SKILL.md" ]] && chmod 644 "$claude_dir/skills/usage-tuning/SKILL.md"
         [[ -f "$claude_dir/scripts/hagent.py" ]] && chmod 755 "$claude_dir/scripts/hagent.py"
         [[ -f "$claude_dir/skills/herdr-agents/SKILL.md" ]] && chmod 644 "$claude_dir/skills/herdr-agents/SKILL.md"
+        [[ -f "$claude_dir/hooks/git_guard.py" ]] && chmod 755 "$claude_dir/hooks/git_guard.py"
     fi
     echo ""
     echo "📄 Syncing: statusLine -> $claude_dir/settings.json"

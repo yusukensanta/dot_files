@@ -48,3 +48,10 @@ jobs:
           /tmp/cov/bin/coverage run --include=claude/scripts/hagent.py \
             -m unittest discover -s scripts/tests -p test_hagent.py
           /tmp/cov/bin/coverage report --fail-under=80
+
+      # claude/hooks/git_guard.py: temp git repos in a temp HOME.
+      - name: Run the git guard tests
+        run: |
+          /tmp/cov/bin/coverage run --include=claude/hooks/git_guard.py \
+            -m unittest discover -s scripts/tests -p test_git_guard.py
+          /tmp/cov/bin/coverage report --fail-under=80

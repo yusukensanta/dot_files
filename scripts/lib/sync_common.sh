@@ -189,7 +189,8 @@ detect_win_userprofile() {
 # skills/usage-tuning/SKILL.md; the per-machine paths they scan live in
 # ~/.claude/usage-tuning.json, which is not synced), hagent
 # (scripts/hagent.py, skills/herdr-agents/SKILL.md, and on Linux its units in
-# ~/.config/systemd/user; ~/.claude/hagent.json is not synced), and the
+# ~/.config/systemd/user; ~/.claude/hagent.json is not synced), the git guard
+# hook (hooks/git_guard.py; ~/.claude/git-guard.json is not synced), and the
 # "statusLine" key of ~/.claude/settings.json (kept in the repo as
 # claude/statusline.json). sync_to_host.sh also links ~/.local/bin/hagent and
 # writes `herdr --skill` to skills/herdr/SKILL.md. The rest of
