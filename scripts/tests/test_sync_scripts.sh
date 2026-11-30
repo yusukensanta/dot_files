@@ -1321,6 +1321,8 @@ test_claude_repo_files_publishable() {
     [[ "$(jq -c 'keys' "$root/claude/statusline.json" 2>/dev/null)" == '["statusLine"]' ]] || { good=false; echo "    statusline.json has keys other than statusLine"; }
     [[ -x "$root/claude/statusline-command.sh" ]] || { good=false; echo "    statusline-command.sh not executable"; }
     [[ -x "$root/claude/scripts/hagent.py" ]] || { good=false; echo "    hagent.py not executable"; }
+    # loaded into every session, so its length is a standing cost
+    (( $(wc -l < "$root/claude/CLAUDE.md") <= 100 )) || { good=false; echo "    claude/CLAUDE.md is over 100 lines"; }
     # the project's own CLAUDE.md must be committable too
     if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
         [[ -s "$root/CLAUDE.md" ]] && ! git -C "$root" check-ignore -q CLAUDE.md || { good=false; echo "    project CLAUDE.md missing or gitignored"; }
