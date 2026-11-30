@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -192,6 +193,24 @@ class PushRules(GuardCase):
             "cat <<'EOF'\ntext\nEOF\ngit push origin main",
         ])
 
+    def test_other_ways_to_start_a_push(self):
+        self.assert_all("deny", [
+            "coproc git push origin main",
+            "find . -name x -exec git push origin main \\;",
+            "git push --mirr origin", "git push --al",
+        ])
+        self.feature()
+        self.assert_all("ask", [
+            "echo main | xargs git push origin", "xargs -I{} git push origin {}",
+            "git push --forc origin feat/x", "git push --del origin feat/x",
+            "git send-pack origin feat/x", "git subtree push --prefix=d origin main",
+            "gh repo sync owner/fork --force", "git push --prune origin feat/x",
+        ])
+        self.assert_all(None, [
+            "git subtree split --prefix=d", "gh repo sync", "find . -name git",
+            "git push --verbose --no-verify origin feat/x",
+        ])
+
     def test_cd_in_a_subshell_does_not_leak(self):
         self.assert_all("deny", [f"(cd {self.tmp}) && git push origin main",
                                  f"x=$(cd {self.tmp}; pwd); git push origin main"])
@@ -223,6 +242,97 @@ class PushRules(GuardCase):
 
     def test_deny_beats_ask_across_a_chain(self):
         self.assert_all("deny", ["git push --tags; git push origin main"])
+
+
+class MergeRules(GuardCase):
+    def test_merges_ask_in_work_and_personal_repos(self):
+        commands = [
+            "gh pr merge 5 --squash", "gh pr merge --auto", "gh -R o/r pr merge 5",
+            "gh pr -R o/r merge 5", "gh api -X PUT repos/o/r/pulls/5/merge",
+            "gh api --method=PUT /repos/o/r/pulls/5/merge",
+            "gh api -XPUT 'repos/{owner}/{repo}/pulls/5/merge'",
+            "gh api -X PUT https://api.github.com/repos/o/r/pulls/5/merge",
+            "gh api repos/o/r/merges -f base=main -f head=x",
+            "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=a",
+            "gh api repos/o/r/git/refs --input body.json",
+            "gh api -X PUT repos/o/r/contents/f -f message=m",
+            "gh api repos/o/r/merge-upstream -f branch=main",
+            "gh api -X $METHOD repos/o/r/pulls/5/merge", 'gh api -X PUT "$URL"',
+            "gh api graphql -F query=@q.graphql", 'gh api graphql -f query="$Q"',
+            "gh api graphql --input body.json",
+        ]
+        commands += [
+            f"gh api graphql -f query='mutation{{{name}(input:{{}}){{clientMutationId}}}}'"
+            for name in ("mergePullRequest", "mergeBranch", "updateRef", "updateRefs",
+                         "deleteRef", "createCommitOnBranch", "enablePullRequestAutoMerge")
+        ]
+        self.assert_all("ask", commands)
+        self.set_url(MY_URL)
+        self.assert_all("ask", commands, accounts=MINE)
+
+    def test_reads_and_pr_creation_have_no_opinion(self):
+        self.assert_all(None, [
+            "gh pr create --fill", "gh pr view 5", "gh pr checks 5 --watch", "gh pr merge --help",
+            "gh api repos/o/r/pulls/5/merge", "gh api repos/o/r/git/refs",
+            "gh api -X GET repos/o/r/contents/f -f ref=main",
+            "gh api -X PATCH repos/o/r/pulls/5 -f base=main",
+            "gh api repos/o/r/issues/$N/comments -f body=hi",
+            "gh api graphql -f query='query($n:Int!){viewer{login}}' -F n=1",
+            "gh api repos/o/r/contents/f -H 'Accept: application/vnd.github.raw'",
+        ])
+
+
+class EntryPoint(GuardCase):
+    def run_main(self, stdin):
+        output = io.StringIO()
+        self.assertEqual(git_guard.main(io.StringIO(stdin), output), 0)
+        text = output.getvalue()
+        return json.loads(text)["hookSpecificOutput"] if text else None
+
+    def event(self, command, tool="Bash"):
+        return json.dumps({"tool_name": tool, "cwd": str(self.repo),
+                           "tool_input": {"command": command}})
+
+    def test_main_round_trip(self):
+        output = self.run_main(self.event("git push origin main"))
+        self.assertEqual(output["hookEventName"], "PreToolUse")
+        self.assertEqual(output["permissionDecision"], "deny")
+        self.assertIn("work repo", output["permissionDecisionReason"])
+        self.assertIsNone(self.run_main(self.event("ls")))
+
+    def test_main_reads_the_accounts_file(self):
+        self.set_url(MY_URL)
+        (self.tmp / ".claude").mkdir()
+        (self.tmp / ".claude" / "git-guard.json").write_text(
+            '{"personal_accounts": ["github.com/me"]}')
+        output = self.run_main(self.event("git push origin main"))
+        self.assertEqual(output["permissionDecision"], "ask")
+
+    def test_main_asks_when_checking_fails(self):
+        with mock.patch.object(git_guard, "evaluate", side_effect=RuntimeError("boom")):
+            for command in ("git push", "gh pr merge 1"):
+                output = self.run_main(self.event(command))
+                self.assertEqual(output["permissionDecision"], "ask", command)
+            self.assertIsNone(self.run_main(self.event("ls")))
+
+    def test_main_asks_when_git_times_out(self):
+        timeout = subprocess.TimeoutExpired("git", 5)
+        with mock.patch.object(git_guard.subprocess, "run", side_effect=timeout):
+            output = self.run_main(self.event("git push"))
+        self.assertEqual(output["permissionDecision"], "ask")
+
+    def test_main_ignores_what_it_is_not_for(self):
+        self.assertIsNone(self.run_main("not json"))
+        self.assertIsNone(self.run_main("[]"))
+        self.assertIsNone(self.run_main(self.event("git push origin main", tool="Read")))
+        self.assertEqual(self.run_main(self.event('git push "x'))["permissionDecision"], "ask")
+
+    def test_script_runs_as_a_hook(self):
+        done = subprocess.run([sys.executable, str(SCRIPT)], input=self.event("git push"),
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
 
 
 class Accounts(unittest.TestCase):
