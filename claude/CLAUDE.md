@@ -4,7 +4,7 @@
 
 > These rules take precedence over all other instructions.
 
-1. **Never merge a PR, force-push or rewrite history unless explicitly asked.** A request to change something covers branch, commit, push and PR (see Delivery); questions and investigations cover none of them.
+1. **Never merge a PR, force-push or rewrite history unless explicitly asked.** A request to change something covers branch, commit, push and PR (see Delivery), except in a direct-push repo (see Git); questions and investigations cover none of them.
 2. **Application code ships with tests** (minimum 80% coverage). Config, dotfiles, scripts, and docs are instead verified by running them (see Self-Review).
 3. **Research before recommending anything that depends on versions, APIs, deprecations, or compatibility.** Verify against current official sources. Skip for pure reasoning and quick questions.
 4. **Ask clarifying questions when requirements are ambiguous**, before building (see Autonomy for what not to ask).

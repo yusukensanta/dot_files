@@ -236,6 +236,26 @@ class PushRules(GuardCase):
             'git commit -m "$(cat <<\'EOF\'\nsay "git push origin main"\ngit push origin main\nEOF\n)"',
         ])
 
+    def test_substitutions_in_an_unquoted_heredoc_run(self):
+        self.assert_all("deny", [
+            "cat > notes.md <<EOF\nRun `git push origin main` to deploy\nEOF",
+            'git commit -m "$(cat <<EOF\nfix: run `git push origin main`\nEOF\n)"',
+            "cat <<-EOF\n\t$(git push origin main)\n\tEOF",
+        ])
+        self.assert_all(None, [
+            "cat <<'EOF'\nRun `git push origin main`\nEOF",
+            'cat <<"EOF"\n$(git push origin main)\nEOF',
+            "cat <<\\EOF\n`git push origin main`\nEOF",
+            "cat <<EOF\nrun \\`git push origin main\\` in $HOME\nEOF",
+        ])
+
+    def test_other_commands_that_switch_branch(self):
+        self.feature()
+        self.assert_all("ask", [
+            "git rebase origin/main main && git push", "gh pr checkout 5 && git push",
+        ])
+        self.assert_all(None, ["git rebase origin/main && git push"])
+
     def test_unparsable_command_asks_only_when_it_mentions_git(self):
         self.assert_all("ask", ['git push origin "main'])
         self.assert_all(None, ['echo "oops'])

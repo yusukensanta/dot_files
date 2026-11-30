@@ -202,12 +202,27 @@ class _Reader:
             self.i += 2
             return
         delimiter = next(g for g in match.groups() if g is not None)
-        self.heredocs.append((delimiter, match.group(0).startswith("-"), self.command))
+        expands = match.group(3) is not None and "\\" not in match.group(0)
+        self.heredocs.append((delimiter, match.group(0).startswith("-"), expands, self.command))
         self.i = match.end()
+
+    def expansions(self) -> list[list[Command]]:
+        """What bash runs while expanding the body of an unquoted heredoc."""
+        while self.i < len(self.text):
+            char, rest = self.text[self.i], self.text[self.i + 1:self.i + 2]
+            if char == "\\":
+                self.i += 2
+            elif char == "$" and rest == "(":
+                self.substitution(2, ")")
+            elif char == "`":
+                self.substitution(1, "`")
+            else:
+                self.i += 1
+        return self.command.subshells
 
     def read_heredocs(self) -> None:
         pending, self.heredocs = self.heredocs, []
-        for delimiter, strip_tabs, command in pending:
+        for delimiter, strip_tabs, expands, command in pending:
             lines, position = [], self.i
             while position < len(self.text):
                 end = self.text.find("\n", position)
@@ -216,9 +231,12 @@ class _Reader:
                 position = end + 1
                 if (line.lstrip("\t") if strip_tabs else line) == delimiter:
                     self.i = min(position, len(self.text))
-                    # Only a shell runs its input; for anything else it is data.
+                    # Only a shell runs its input; for anything else it is data,
+                    # apart from the substitutions an unquoted delimiter allows.
                     if any(os.path.basename(w) in SHELLS for w in command.words):
                         command.subshells.append(parse("\n".join(lines)))
+                    elif expands:
+                        command.subshells += _Reader("\n".join(lines)).expansions()
                     break
                 lines.append(line)
             # With no closing line, the text is left to be read as commands.
@@ -567,6 +585,8 @@ class Shell:
             hidden = any(w.startswith(("GIT_DIR=", "GIT_WORK_TREE=")) for w in env)
             return self.judge_git(args, None if hidden else self.cwd)
         elif name == "gh":
+            if "pr" in args and "checkout" in args:
+                self.switched[0] = True
             verdict = judge_gh(args)
             return [verdict] if verdict else []
         return []
@@ -591,6 +611,8 @@ class Shell:
         sub, args = str(rest[0]), rest[1:]
         if sub == "switch" or (sub == "checkout" and "--" not in args) or (
             sub == "branch" and any(a in ("-m", "-M", "--move") for a in args)
+        ) or (  # `rebase <upstream> <branch>` checks <branch> out first
+            sub == "rebase" and sum(not a.startswith("-") for a in args) >= 2
         ):
             self.switched[0] = True
         if sub == "send-pack" or (sub == "subtree" and "push" in args):
