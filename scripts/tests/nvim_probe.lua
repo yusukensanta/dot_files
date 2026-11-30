@@ -112,12 +112,16 @@ if os.getenv("PROBE_KEYMAPS") == "1" then
     { "n", "<Space>ca" }, { "n", "<Space>gx" }, { "n", "<Space>gxl" }, { "n", "<Space>hu" },
     { "x", "<Space>hs" }, { "x", "<Space>cf" }, { "x", "<Space>ca" },
     { "x", "S" }, { "x", "gs" }, { "x", "gS" },
+    { "n", "<Space><Tab>" },
   }
   out.maps = {}
   for _, k in ipairs(keys) do
     local m = vim.fn.maparg(k[2], k[1], false, true)
     out.maps[k[1] .. " " .. k[2]] = (m.desc or m.rhs or (m.callback and "<callback>") or "")
   end
+  local tabs = #vim.api.nvim_list_tabpages()
+  vim.api.nvim_feedkeys(vim.keycode("<Space><Tab>"), "x", false)
+  out.tabs_opened = #vim.api.nvim_list_tabpages() - tabs
 end
 
 -- With PROBE_REFJUMP="line,col": put the cursor there, let vim-illuminate

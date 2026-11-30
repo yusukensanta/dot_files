@@ -3,9 +3,9 @@
 -- picture). Must load after config.lazy (init.lua), which sets mapleader —
 -- the <leader>-prefixed maps below need that already set.
 --
--- Neovim's own defaults are kept wherever possible: tab pages use gt/gT and
--- :tabnew, buffers ]b/[b (barbar's order, lualine.lua), tags <C-]>/<C-t>
--- and ]t/[t, the diagnostic float <C-w>d.
+-- Neovim's own defaults are kept wherever possible: tab pages use gt/gT
+-- (<leader><Tab> opens one), buffers ]b/[b (barbar's order, lualine.lua),
+-- tags <C-]>/<C-t> and ]t/[t, the diagnostic float <C-w>d.
 
 local map = require("helpers.keys").map
 
@@ -26,6 +26,8 @@ map("n", "<Esc>", "<cmd>nohlsearch<CR><Esc>", "Keymaps - Clear search highlight"
 map("n", "<leader>e", function()
   vim.diagnostic.open_float({ scope = "line" })
 end, "Keymaps - Show diagnostic message")
+-- Opening a tab page has no default key, only :tabnew.
+map("n", "<leader><Tab>", "<cmd>tabnew<CR>", "Keymaps - New tab page")
 map("n", "<C-Up>", "<cmd>resize +2<CR>", "Keymaps - Increase window height")
 map("n", "<C-Down>", "<cmd>resize -2<CR>", "Keymaps - Decrease window height")
 map("n", "<C-Left>", "<cmd>vertical resize -2<CR>", "Keymaps - Decrease window width")

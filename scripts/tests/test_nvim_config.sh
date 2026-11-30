@@ -245,6 +245,8 @@ expect "Visual-mode maps: <Space>hs <Space>cf <Space>ca" "$out" \
     '.maps["x <Space>hs"] != "" and .maps["x <Space>cf"] == "Format buffer" and .maps["x <Space>ca"] == "LSP - Code Action"'
 expect "Visual mode: S is flash's, nvim-surround is on gs and gS" "$out" \
     '.maps["x S"] == "Flash: treesitter select" and .maps["x gs"] == "Surround selection" and .maps["x gS"] == "Surround selection, on new lines"'
+expect "<Space><Tab> opens a new tab page" "$out" \
+    '.maps["n <Space><Tab>"] == "Keymaps - New tab page" and .tabs_opened == 1'
 printf 'import os\n\nprint(os.sep)\nprint(os.name)\n' > "$s/py/refs.py"
 out="$(PROBE_REFJUMP=1,7 probe "$s/py" refs.py "basedpyright,ruff")"
 expect "]u from os on line 1 lands on line 3, [u comes back to line 1" "$out" \
