@@ -14,7 +14,7 @@ Personal dotfiles for zsh, Neovim, tmux, Alacritty, and Starship — shared acro
 - **Tested in CI:** the bootstrap script runs on macOS and on bare Ubuntu 22.04, 24.04 and 26.04 containers; the install and sync scripts have their own test suite and pass shellcheck.
 - **Safe syncing:** both sync directions ask first, support `--dry-run`, and back up whatever they would overwrite or delete.
 - **Work-machine friendly:** shared files carry no identity; per-machine settings live in untracked local files.
-- **Parallel agents:** [`hagent`](claude/scripts/hagent.py) runs Claude Code sessions per git worktree and cleans up the finished ones.
+- **Parallel agents:** [`hagent`](https://github.com/yusukensanta/dot_files/blob/master/claude/scripts/hagent.py) runs Claude Code sessions per git worktree and cleans up the finished ones.
 
 ## Contents
 
@@ -70,9 +70,9 @@ zsh, fzf and sheldon have a minimum version, set in one place: `scripts/lib/min_
 
 A step that fails (no sudo rights, a blocked download, a package this distro doesn't have) is a warning, not an abort: the remaining steps still run, the warnings are listed at the end, and the exit status is non-zero only when zsh itself is missing or a tool is still older than its minimum. The zsh config checks each tool with `command -v`, so it starts without the optional ones. Because this runs before `sync_to_host.sh`, sheldon's plugins are installed from the repo's own `plugins.toml` when the machine has none yet.
 
-Per-machine choices for the install and sync scripts go in one untracked file, `~/.config/dot_files/install.local.sh` (see [Using this on a work machine](#using-this-on-a-work-machine)).
+Per-machine choices for the install and sync scripts go in one untracked file, `~/.config/dot_files/install.local.sh` (see [Using this on a work machine](https://github.com/yusukensanta/dot_files#using-this-on-a-work-machine)).
 
-`install_libraries.sh` supports Ubuntu/Debian (apt) and macOS (Homebrew), installing the rest in steps: `packages` (tmux, neovim, ...), `fish` (+ fisher), `mise` (with several language runtimes; with Rust it also makes mise follow a project's `rust-toolchain.toml` and adds rust-analyzer + rust-src to the toolchain, see [Neovim: languages](#neovim-languages)), `tpm`, `docker`, `cargo` (a few Rust tools) and `neovim` (its plugins). A step that fails does not stop the others; the failed steps are listed at the end and the exit status is non-zero.
+`install_libraries.sh` supports Ubuntu/Debian (apt) and macOS (Homebrew), installing the rest in steps: `packages` (tmux, neovim, ...), `fish` (+ fisher), `mise` (with several language runtimes; with Rust it also makes mise follow a project's `rust-toolchain.toml` and adds rust-analyzer + rust-src to the toolchain, see [Neovim: languages](https://github.com/yusukensanta/dot_files#neovim-languages)), `tpm`, `docker`, `cargo` (a few Rust tools) and `neovim` (its plugins). A step that fails does not stop the others; the failed steps are listed at the end and the exit status is non-zero.
 
 ## zsh startup time
 
