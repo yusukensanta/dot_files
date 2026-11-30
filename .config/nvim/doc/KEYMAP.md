@@ -12,7 +12,7 @@
 - blink.cmp completion nav uses `<C-p>`/`<C-n>` (vim's own native insert-completion convention: p=prev, n=next) — not `<C-l>`/`<C-k>`, which had directions backwards relative to vim's j/k up/down sense.
 - Git conflict-resolution keys live under `<space>gx*` (the conflict list is `<space>gxl`), separate from `<space>gc*` which is commit-only — avoids one prefix meaning two unrelated things.
 - `<C-b>` is never bound to anything (e.g. an alternate-buffer toggle) — it's the prefix key for tmux and other terminal multiplexers, so it never reaches Neovim when running inside one. Buffer next/prev use Neovim's default `]b`/`[b` instead (see Buffer Management below).
-- Prefer Neovim's defaults to a custom key for the same job: tab pages are `gt`/`gT`/`:tabnew`, tags `<C-]>`/`<C-t>` and `]t`/`[t`/`]T`/`[T`, buffers `]b`/`[b`, signature help `<C-s>` (insert) — none of those keys is rebound to something else. The deliberate exception is `<C-l>` (window nav, above); its default job, clearing the search highlight, moved to `<Esc>`.
+- Prefer Neovim's defaults to a custom key for the same job: tab pages are `gt`/`gT` (opening one has no default key, so `<space><Tab>` runs `:tabnew`), tags `<C-]>`/`<C-t>` and `]t`/`[t`/`]T`/`[T`, buffers `]b`/`[b`, signature help `<C-s>` (insert) — none of those keys is rebound to something else. The deliberate exception is `<C-l>` (window nav, above); its default job, clearing the search highlight, moved to `<Esc>`.
 - No key is both a mapping and a prefix of longer mappings (e.g. lazy.nvim is `<space>L`, not `<space>l`, because `<space>lr`/`<space>li` exist): such a key only fires after `timeoutlen`.
 - Visual-mode mappings use mode `x`, never `v`: `v` also covers Select mode, where a snippet placeholder must take typed characters as text.
 
@@ -49,6 +49,7 @@ These keymaps are provided by Neovim — no config needed.
 
 | Key | Mode | Action | Source |
 |-----|------|--------|--------|
+| `<space><Tab>` | n | New tab page (`:tabnew`) | keymaps.lua |
 | `<C-Up>` | n | Increase window height | keymaps.lua |
 | `<C-Down>` | n | Decrease window height | keymaps.lua |
 | `<C-Left>` | n | Decrease window width | keymaps.lua |
