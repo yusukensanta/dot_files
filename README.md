@@ -234,7 +234,7 @@ command first:
 | Push to the default branch or a protected one (including force, `--all`, `--mirror`) | denied | asks |
 | Other force-push, remote branch delete, tag push, push option that queues a GitLab auto-merge | asks | asks |
 | Merging: `gh pr merge`, `glab mr merge`, completing an `az repos pr` | asks | asks |
-| Deploying or publishing: `gh workflow run`, `gh release create`, `glab ci run` / `trigger`, `glab release create`, `az pipelines run` | asks | asks |
+| Deploying or publishing: `gh workflow run`, `gh release create` (or publishing a draft), `glab ci run` / `trigger` / `run-trig`, `glab schedule run`, `glab release create`, `az pipelines run` | asks | asks |
 | `gh api` / `glab api` writes that merge, change a branch or its protection, deploy or release; `az repos ref create` / `delete` | asks | asks |
 | Other push, commit, pull request creation, rerunning a CI job | allowed as before | allowed as before |
 
@@ -255,7 +255,8 @@ branch are always guarded; name others a machine deploys from in
 }
 ```
 
-If that file is not valid, every push asks.
+If that file is not valid JSON, has any other key or holds anything but lists of
+strings, every push asks and every repo counts as work.
 
 Register it in `~/.claude/settings.json`, only after `sync_to_host.sh` has
 installed the script (a registered but missing script blocks every shell

@@ -275,7 +275,12 @@ class PushRules(GuardCase):
 
     def test_unreadable_config_asks_about_every_push(self):
         self.feature()
-        self.assert_all("ask", ["git push origin feat/x"], unreadable=True)
+        verdict = git_guard.evaluate("git push origin feat/x", str(self.repo),
+                                     git_guard.Config(unreadable=True))
+        self.assertEqual(verdict.decision, "ask")
+        # not worded like a command the agent may rephrase and retry
+        self.assertIn("git-guard.json is invalid", verdict.reason)
+        self.assertNotIn("cannot read", verdict.reason)
         self.assert_all("deny", ["git push origin main"], unreadable=True)
         self.assert_all(None, ["git push -n", "git status"], unreadable=True)
 
@@ -395,6 +400,37 @@ class DeployRules(GuardCase):
             "az repos ref delete --name heads/feat", "sudo az pipelines run --id 1",
         ])
 
+    def test_publishing_a_draft_release_asks(self):
+        self.assert_all("ask", [
+            "gh release edit v1.0 --draft=false", "gh release edit v1.0 -d=false",
+            'gh release edit v1.0 --draft="$DRAFT"', "gh -R o/r release edit v1 --draft=0",
+        ])
+        self.assert_all(None, [
+            "gh release edit v1.0 --notes x", "gh release edit v1.0 --draft",
+            "gh release edit v1.0 --draft=true",
+        ])
+
+    def test_gitlab_schedules_and_pipeline_triggers_ask(self):
+        self.assert_all("ask", [
+            "glab schedule run 4", "glab sched run 4 -R g/p", "glab skd run 4",
+            "glab ci run-trig -t tok -b main",
+            "glab api projects/:id/pipeline_schedules/4/play -X POST",
+        ])
+        self.assert_all(None, [
+            "glab schedule list", "glab api projects/1/pipeline_schedules",
+        ])
+
+    def test_github_deployment_approvals_ask(self):
+        self.assert_all("ask", [
+            "gh api repos/o/r/actions/runs/1/pending_deployments -f state=approved",
+            "gh api -X POST repos/o/r/actions/runs/1/approve",
+            "gh api repos/o/r/actions/runs/1/deployment_protection_rule -f state=approved",
+        ])
+        self.assert_all(None, [
+            "gh api repos/o/r/actions/runs/1/pending_deployments",
+            "gh api -X POST repos/o/r/actions/runs/1/rerun-failed-jobs",
+        ])
+
     def test_ordinary_platform_commands_have_no_opinion(self):
         self.feature()
         self.assert_all(None, [
@@ -485,13 +521,16 @@ class Settings(unittest.TestCase):
             path = Path(tmp) / "git-guard.json"
             self.assertEqual(git_guard.load_config(path), git_guard.Config())
             for bad in ("{", "[]", '{"personal_accounts": "me"}',
-                        '{"protected_branches": "develop"}'):
+                        '{"protected_branches": "develop"}',
+                        '{"protected_branch": ["develop"]}',
+                        '{"protected_branches": ["develop", null]}',
+                        '{"personal_accounts": ["github.com/me", 3]}'):
                 path.write_text(bad)
                 self.assertEqual(git_guard.load_config(path),
                                  git_guard.Config(unreadable=True), bad)
-            path.write_text('{"other": 1}')
+            path.write_text("{}")
             self.assertEqual(git_guard.load_config(path), git_guard.Config())
-            path.write_text(json.dumps({"personal_accounts": ["GitHub.com/Me/", 3],
+            path.write_text(json.dumps({"personal_accounts": ["GitHub.com/Me/"],
                                         "protected_branches": ["develop"]}))
             self.assertEqual(git_guard.load_config(path),
                              git_guard.Config(MINE, ("develop",)))

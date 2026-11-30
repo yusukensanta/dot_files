@@ -292,15 +292,18 @@ def load_config(path: Path) -> Config:
         return Config()
     except (OSError, ValueError):
         return Config(unreadable=True)
-    if not isinstance(data, dict):
+    # A misspelled key or a stray value would silently drop what it meant to guard.
+    if not isinstance(data, dict) or set(data) - {"personal_accounts", "protected_branches"}:
         return Config(unreadable=True)
     accounts = data.get("personal_accounts", [])
     protected = data.get("protected_branches", [])
-    if not (isinstance(accounts, list) and isinstance(protected, list)):
+    if not all(
+        isinstance(names, list) and all(isinstance(n, str) for n in names)
+        for names in (accounts, protected)
+    ):
         return Config(unreadable=True)
     return Config(
-        frozenset(a.lower().rstrip("/") for a in accounts if isinstance(a, str)),
-        tuple(p for p in protected if isinstance(p, str)),
+        frozenset(a.lower().rstrip("/") for a in accounts), tuple(protected)
     )
 
 
@@ -409,7 +412,7 @@ def judge_push(args: list[Word], repo: Repo, switched: bool,
         Word(o) for o in (repo.query("config", "--get-all", "push.pushOption") or "").splitlines()
     ])
     if config.unreadable:
-        reasons.append("cannot read ~/.claude/git-guard.json, so protected branches are unknown")
+        reasons.append("~/.claude/git-guard.json is invalid, so protected branches are unknown")
 
     refspecs = list(push.positional[1:])
     unknown_current = switched or current is None
@@ -494,7 +497,8 @@ GH_REF_WRITES = re.compile(
     r"(^|/)(pulls/[^/]+/merge|merges|merge-upstream|git/refs(/.*)?|contents(/.*)?)$")
 GH_DEPLOY_WRITES = re.compile(
     r"(^|/)(branches/.+/(protection(/.*)?|rename)|rulesets(/.*)?|dispatches|"
-    r"releases(/.*)?|deployments(/.*)?)$")
+    r"releases(/.*)?|deployments(/.*)?|"
+    r"actions/runs/[^/]+/(approve|pending_deployments|deployment_protection_rule))$")
 GH_REF_MUTATIONS = re.compile(
     r"\b(mergePullRequest|mergeBranch|createRef|updateRefs?|deleteRef|"
     r"createCommitOnBranch|enablePullRequestAutoMerge|enqueuePullRequest)\b")
@@ -504,7 +508,7 @@ GLAB_WRITES = re.compile(
     r"(^|/)(merge_requests/[^/]+/merge|merge_trains(/.*)?|"
     r"repository/(branches|files|commits|tags|merged_branches)(/.*)?|"
     r"protected_(branches|tags)(/.*)?|releases(/.*)?|deployments(/.*)?|"
-    r"pipeline|trigger/pipeline|jobs/[^/]+/play)$")
+    r"pipeline|trigger/pipeline|(jobs|pipeline_schedules)/[^/]+/play)$")
 GITHUB_CHANGE = "changes a branch or merges through the GitHub API"
 DEPLOY_CHANGE = "deploys, publishes or changes branch protection through the GitHub API"
 GITLAB_CHANGE = "merges, deploys or changes a branch through the GitLab API"
@@ -538,7 +542,16 @@ def judge_gh(args: list[Word]) -> Verdict | None:
         return ask("starts a workflow, which may deploy")
     if words[:2] in (["release", "create"], ["release", "new"]):
         return ask("publishes a release")
+    if words[:2] == ["release", "edit"] and any(publishes_draft(a) for a in args):
+        return ask("publishes a draft release")
     return None
+
+
+def publishes_draft(arg: Word) -> bool:
+    name, equals, value = arg.partition("=")
+    if name not in ("--draft", "-d") or not equals:
+        return False
+    return arg.dynamic or value.lower() in ("false", "f", "0")
 
 
 def judge_glab(args: list[Word]) -> Verdict | None:
@@ -555,7 +568,9 @@ def judge_glab(args: list[Word]) -> Verdict | None:
         for a in args
     ):
         return ask("queues an automatic merge")
-    if group in ("ci", "pipe", "pipeline") and action in ("run", "create", "trigger"):
+    if (group in ("ci", "pipe", "pipeline")
+            and action in ("run", "create", "trigger", "run-trig")) or (
+            group in ("schedule", "sched", "skd") and action == "run"):
         return ask("starts a pipeline or job, which may deploy")
     if group == "release" and action == "create":
         return ask("publishes a release")
