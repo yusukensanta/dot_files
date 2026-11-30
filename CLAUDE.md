@@ -10,6 +10,7 @@ for WSL, native Linux and macOS. The repo is public.
 | `.config/`, `.zshrc`, `.zshenv`, `.tmux.conf`, `alacritty/` | Files as installed under `$HOME` |
 | `claude/` | The synced parts of `~/.claude`; `claude/CLAUDE.md` is the user-scope file, not this project's |
 | `claude/scripts/hagent.py` | herdr sessions and worktree cleanup (Python, standard library only) |
+| `claude/hooks/git_guard.py` | Push and merge guard hook (standard library only, must run on Python 3.9) |
 | `scripts/` | `install_*.sh`, `sync_to_host.sh` (repo to `$HOME`), `sync_here.sh` (`$HOME` to repo) |
 | `scripts/lib/` | Shared shell code for the scripts |
 | `scripts/tests/` | Tests |
@@ -20,6 +21,8 @@ for WSL, native Linux and macOS. The repo is public.
 bash scripts/tests/test_sync_scripts.sh    # install and sync scripts, plus shellcheck
 python3 -m unittest discover -s scripts/tests -p test_hagent.py
 uvx coverage run --include=claude/scripts/hagent.py -m unittest discover -s scripts/tests -p test_hagent.py && uvx coverage report --fail-under=80
+python3 -m unittest discover -s scripts/tests -p test_git_guard.py
+uvx coverage run --include=claude/hooks/git_guard.py -m unittest discover -s scripts/tests -p test_git_guard.py && uvx coverage report --fail-under=80
 bash scripts/tests/test_zsh_startup.sh     # zsh startup correctness and timing
 bash scripts/tests/test_nvim_config.sh     # Neovim config
 ```

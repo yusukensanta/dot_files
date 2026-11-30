@@ -56,3 +56,4 @@ __pycache__/
 
 !.config/zsh/ZLE-WIDGETS-REFERENCE.md
 !claude/CLAUDE.md
+!docs/superpowers/specs/2026-11-30-agent-centric-workflow-design.md

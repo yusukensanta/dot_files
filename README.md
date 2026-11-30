@@ -186,8 +186,11 @@ LIBRARIES_MISE_RUNTIMES="node python"   # default: go java node python ruby rust
 `~/.claude/CLAUDE.md` comes from the employer:
 
 ```bash
-SYNC_SKIP="claude"   # names: nvim zsh sheldon starship zshrc zshenv tmux git claude alacritty
+SYNC_SKIP="claude-md"   # names: nvim zsh sheldon starship zshrc zshenv tmux git claude claude-md alacritty
 ```
+
+`claude-md` leaves out only `~/.claude/CLAUDE.md`, so the guard hook and the
+other Claude Code files are still synced; `claude` leaves out all of them.
 
 As with `ZSH_TOOLS_SKIP`, a value given on the command line wins over the
 file. A name that isn't on the list in `LIBRARIES_SKIP` or `SYNC_SKIP` stops
@@ -198,7 +201,8 @@ the very thing it was meant to keep out.
 `$HOME`/`$USER`, with no hardcoded user or path (the WSL Alacritty config gets
 the syncing user filled in). One tracked file is personal:
 `claude/CLAUDE.md`, which replaces `~/.claude/CLAUDE.md` (the old one is
-backed up). Change it in your fork, or keep it off with `SYNC_SKIP="claude"`.
+backed up). Change it in your fork, or keep it off with
+`SYNC_SKIP="claude-md"`.
 
 The abbreviation list is personal too, but needs no fork: override it from
 `local.d` (see Abbreviations above).
@@ -206,15 +210,69 @@ The abbreviation list is personal too, but needs no fork: override it from
 ## Claude Code (user scope)
 
 `claude/` holds the parts of `~/.claude` worth sharing across machines:
-`CLAUDE.md`, `statusline-command.sh`, and `statusline.json` (just the
-`statusLine` key of `settings.json`). `sync_to_host.sh` copies the first two
-and **merges** the key into `~/.claude/settings.json` with `jq`; everything
-else in that file (permissions, plugins, model, ...) is left exactly as it is,
+`CLAUDE.md`, scripts, skills, the guard hook, `statusline-command.sh`, and
+`statusline.json` (just the `statusLine` key of `settings.json`).
+`sync_to_host.sh` copies the files and **merges** the key into
+`~/.claude/settings.json` with `jq`; everything else in that file (permissions, plugins, model, ...) is left exactly as it is,
 and the previous file is backed up first. `sync_here.sh` does the reverse and
 only ever reads the `statusLine` key out of `settings.json`. Requires `jq`.
 
 This repo is public: keep anything private (tokens, internal hostnames,
-employer details) out of `claude/CLAUDE.md`.
+employer details) out of `claude/CLAUDE.md`. Rules for one machine, such as an
+employer's, go in `~/.claude/CLAUDE.local.md`: `CLAUDE.md` imports it, the
+sync scripts never copy it, and it may be absent. `sync_here.sh` does copy
+`~/.claude/CLAUDE.md` into the repo unless `claude-md` is skipped.
+
+### Push and merge guard (`git_guard`)
+
+`claude/CLAUDE.md` lets agents commit, push and open pull requests on their
+own. `claude/hooks/git_guard.py` is a Claude Code hook that checks each shell
+command first:
+
+| Command | Work repo | Personal repo |
+|---|---|---|
+| Push to the default branch or a protected one (including force, `--all`, `--mirror`) | denied | asks |
+| Other force-push, remote branch delete, tag push, push option that queues a GitLab auto-merge | asks | asks |
+| Merging: `gh pr merge`, `glab mr merge`, completing an `az repos pr` | asks | asks |
+| Deploying or publishing: `gh workflow run`, `gh release create` (or publishing a draft), `glab ci run` / `trigger` / `run-trig`, `glab schedule run`, `glab release create`, `az pipelines run` | asks | asks |
+| `gh api` / `glab api` writes that merge, change a branch or its protection, deploy or release; `az repos ref create` / `delete` | asks | asks |
+| Other push, commit, pull request creation, rerunning a CI job | allowed as before | allowed as before |
+
+It also asks when it cannot tell what a push would update, for example after a
+branch switch in the same command, or when `origin/HEAD` is unset
+(`git remote set-head origin -a` fixes that).
+
+A repo is personal only when every push URL belongs to an account listed in
+`~/.claude/git-guard.json`; without that file every repo is a work repo. SSH
+host aliases count as their own host. `main`, `master` and the remote's default
+branch are always guarded; name others a machine deploys from in
+`protected_branches` (shell-style patterns):
+
+```json
+{
+  "personal_accounts": ["github.com/<your-account>"],
+  "protected_branches": ["develop", "production", "release/*"]
+}
+```
+
+If that file is not valid JSON, has any other key or holds anything but lists of
+strings, every push asks and every repo counts as work.
+
+Register it in `~/.claude/settings.json`, only after `sync_to_host.sh` has
+installed the script (a registered but missing script blocks every shell
+command):
+
+```json
+{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+  {"type": "command", "command": "python3 \"$HOME/.claude/hooks/git_guard.py\""}]}]}}
+```
+
+`sync_to_host.sh` warns while the hook is not registered.
+
+It reads command text, so it catches mistakes but is not a security boundary: a
+push run by another script, piped into a shell, run over SSH or sent with
+`curl` is not seen, nor are `gh` and `glab` aliases, `az devops invoke`, or
+anything done in a web page. Protect important branches on the server too.
 
 ### Parallel sessions with herdr (`hagent`)
 

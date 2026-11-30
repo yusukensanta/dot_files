@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+"""Tests for claude/hooks/git_guard.py, against real git repos in a temp HOME."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SCRIPT = Path(__file__).resolve().parents[2] / "claude" / "hooks" / "git_guard.py"
+_spec = importlib.util.spec_from_file_location("git_guard", SCRIPT)
+git_guard = importlib.util.module_from_spec(_spec)
+sys.modules["git_guard"] = git_guard
+_spec.loader.exec_module(git_guard)
+
+WORK_URL = "https://github.com/acme/app.git"
+MY_URL = "https://github.com/me/app.git"
+MINE = frozenset({"github.com/me"})
+
+DEFAULT_PUSHES = (
+    "git push",
+    "git push origin main",
+    "git push origin HEAD",
+    "git push origin HEAD:refs/heads/main",
+    "git push -f origin main",
+    "git push origin +main",
+    "git push --all",
+    "git push --mirror",
+    "git push origin :main",
+    "git push --delete origin main",
+)
+
+
+class GuardCase(unittest.TestCase):
+    """A repo on main whose origin belongs to someone else."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(
+            HOME=str(self.tmp),
+            GIT_CONFIG_GLOBAL=str(self.tmp / "gitconfig"),
+            GIT_CONFIG_NOSYSTEM="1",
+        )
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        (self.tmp / "gitconfig").write_text(
+            "[user]\n\tname = t\n\temail = t@example.invalid\n"
+        )
+        self.repo = self.tmp / "app"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("commit", "-q", "--allow-empty", "-m", "init")
+        self.git("remote", "add", "origin", WORK_URL)
+        self.set_remote_head("main")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
+
+    def set_remote_head(self, branch):
+        self.git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{branch}")
+
+    def set_url(self, url):
+        self.git("remote", "set-url", "origin", url)
+
+    def feature(self, name="feat/x"):
+        self.git("switch", "-q", "-c", name)
+
+    def decide(self, command, accounts=frozenset(), cwd=None, **settings):
+        config = git_guard.Config(accounts, **settings)
+        verdict = git_guard.evaluate(command, str(cwd or self.repo), config)
+        return None if verdict is None else verdict.decision
+
+    def assert_all(self, expected, commands, **kwargs):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command, **kwargs), expected)
+
+
+class PushRules(GuardCase):
+    def test_work_default_push_is_denied(self):
+        self.assert_all("deny", DEFAULT_PUSHES)
+
+    def test_personal_default_push_asks(self):
+        self.set_url(MY_URL)
+        self.assert_all("ask", DEFAULT_PUSHES, accounts=MINE)
+
+    def test_remote_url_forms(self):
+        for url in ("git@github.com:me/app.git", "ssh://git@github.com/me/app.git",
+                    "https://github.com/Me/app"):
+            self.set_url(url)
+            self.assert_all("ask", ["git push origin main"], accounts=MINE)
+        for url in ("git@github-work:me/app.git", "/tmp/bare.git", "git@github.com:acme/app.git"):
+            self.set_url(url)
+            self.assert_all("deny", ["git push origin main"], accounts=MINE)
+
+    def test_any_foreign_push_url_makes_it_work(self):
+        self.set_url(MY_URL)
+        self.git("remote", "set-url", "--add", "--push", "origin", MY_URL)
+        self.git("remote", "set-url", "--add", "--push", "origin", WORK_URL)
+        self.assert_all("deny", ["git push origin main"], accounts=MINE)
+
+    def test_url_given_instead_of_a_remote_name(self):
+        self.assert_all("deny", [f"git push {WORK_URL} main"])
+        self.assert_all("ask", [f"git push {MY_URL} main"], accounts=MINE)
+
+    def test_feature_branch_push_has_no_opinion(self):
+        self.feature()
+        self.assert_all(None, [
+            "git push", "git push -u origin feat/x", "git push origin HEAD",
+            "git push --dry-run origin main", "git push -n origin main",
+            "git push -o ci.skip origin feat/x", "git push -u origin feat/x 2>&1 | tail -n 5",
+        ])
+
+    def test_risky_feature_pushes_ask(self):
+        self.feature()
+        self.git("tag", "v1")
+        self.assert_all("ask", [
+            "git push -f", "git push --force-with-lease", "git push -fu origin feat/x",
+            "git push origin +feat/x", "git push origin :feat/x",
+            "git push --delete origin feat/x", "git push -d origin feat/x",
+            "git push --tags", "git push --follow-tags", "git push origin v1",
+            "git push origin tag v1", "git push origin refs/tags/v2",
+        ])
+
+    def test_push_default_upstream_follows_the_merge_ref(self):
+        self.feature()
+        self.git("config", "push.default", "upstream")
+        self.git("config", "branch.feat/x.remote", "origin")
+        self.git("config", "branch.feat/x.merge", "refs/heads/main")
+        self.assert_all("deny", ["git push"])
+
+    def test_push_default_matching_reaches_the_default_branch(self):
+        self.feature()
+        self.assert_all("deny", ["git -c push.default=matching push"])
+        self.git("config", "push.default", "matching")
+        self.assert_all("deny", ["git push", "git push origin :"])
+
+    def test_default_branch_other_than_main(self):
+        self.set_remote_head("develop")
+        self.assert_all("deny", ["git push origin develop", "git push origin main"])
+
+    def test_unset_remote_head_asks_except_for_main(self):
+        self.git("symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+        self.feature()
+        verdict = git_guard.evaluate("git push origin feat/x", str(self.repo))
+        self.assertEqual(verdict.decision, "ask")
+        self.assertIn("set-head origin -a", verdict.reason)
+        self.assert_all("deny", ["git push origin main"])
+
+    def test_undeterminable_target_asks(self):
+        self.feature()
+        self.assert_all("ask", [
+            "git push origin $BRANCH", 'git push origin "$(git branch --show-current)"',
+            "git push $REMOTE feat/x", "git push nowhere feat/x",
+            "cd /nonexistent && git push", "cd $DIR && git push",
+            "git --git-dir=x push", "GIT_DIR=x git push", 'git -C "$D" push',
+            "git switch -c y && git push -u origin HEAD", "git checkout -b y && git push",
+        ])
+        self.assert_all("ask", ["git push"], cwd=self.tmp)
+        self.git("config", "remote.origin.push", "refs/heads/*:refs/heads/*")
+        self.assert_all("ask", ["git push"])
+
+    def test_switching_branch_does_not_hide_an_explicit_target(self):
+        self.assert_all(None, ["git switch -c y && git push -u origin y"])
+        self.assert_all("ask", ["git switch -c y && git push -u origin HEAD"])
+
+    def test_equivalent_spellings(self):
+        repo = self.repo
+        self.assert_all("deny", [
+            f"git -C {repo} push origin main", f"cd {repo} && git push origin main",
+        ], cwd=self.tmp)
+        self.assert_all("deny", [
+            "VAR=1 git push origin main", "env git push origin main",
+            "timeout 60 git push origin main", "sudo -u bob git push origin main",
+            "/usr/bin/git push origin main", "bash -c 'git push origin main'",
+            'sh -lc "git push origin main"', "eval 'git push origin main'",
+            "true; git push origin main", "(git push origin main)",
+            "git status\ngit push origin main", "echo a # note\ngit push origin main",
+            "git push \\\n  origin main", "git push origin main 2>&1 | tail -n 5",
+            "git push origin main >/tmp/log", "if true; then git push origin main; fi",
+            'echo "$(git push origin main)"', "bash <<'EOF'\ngit push origin main\nEOF",
+            "cat <<'EOF'\ntext\nEOF\ngit push origin main",
+        ])
+
+    def test_other_ways_to_start_a_push(self):
+        self.assert_all("deny", [
+            "coproc git push origin main",
+            "find . -name x -exec git push origin main \\;",
+            "git push --mirr origin", "git push --al",
+        ])
+        self.feature()
+        self.assert_all("ask", [
+            "echo main | xargs git push origin", "xargs -I{} git push origin {}",
+            "git push --forc origin feat/x", "git push --del origin feat/x",
+            "git send-pack origin feat/x", "git subtree push --prefix=d origin main",
+            "gh repo sync owner/fork --force", "git push --prune origin feat/x",
+        ])
+        self.assert_all(None, [
+            "git subtree split --prefix=d", "gh repo sync", "find . -name git",
+            "git push --verbose --no-verify origin feat/x",
+        ])
+
+    def test_cd_in_a_subshell_does_not_leak(self):
+        self.assert_all("deny", [f"(cd {self.tmp}) && git push origin main",
+                                 f"x=$(cd {self.tmp}; pwd); git push origin main"])
+
+    def test_alias_that_pushes(self):
+        self.git("config", "alias.p", "push")
+        self.git("config", "alias.ship", "!git push origin main")
+        self.assert_all("deny", ["git p origin main", "git ship"])
+
+    def test_alias_loop_asks_instead_of_recursing_forever(self):
+        self.git("config", "alias.a", "b")
+        self.git("config", "alias.b", "a")
+        self.assert_all("ask", ["git a"])
+
+    def test_config_option_alias_is_followed(self):
+        self.assert_all("deny", ["git -c alias.x=push x origin main"])
+
+    def test_mentions_are_not_commands(self):
+        self.assert_all(None, [
+            'git commit -m "docs: git push origin main"', "echo git push origin main",
+            "cat <<'EOF'\ngit push origin main\nEOF", "git log", "ls",
+            "# git push origin main",
+            'git commit -m "$(cat <<\'EOF\'\nsay "git push origin main"\ngit push origin main\nEOF\n)"',
+        ])
+
+    def test_substitutions_in_an_unquoted_heredoc_run(self):
+        self.assert_all("deny", [
+            "cat > notes.md <<EOF\nRun `git push origin main` to deploy\nEOF",
+            'git commit -m "$(cat <<EOF\nfix: run `git push origin main`\nEOF\n)"',
+            "cat <<-EOF\n\t$(git push origin main)\n\tEOF",
+        ])
+        self.assert_all(None, [
+            "cat <<'EOF'\nRun `git push origin main`\nEOF",
+            'cat <<"EOF"\n$(git push origin main)\nEOF',
+            "cat <<\\EOF\n`git push origin main`\nEOF",
+            "cat <<EOF\nrun \\`git push origin main\\` in $HOME\nEOF",
+        ])
+
+    def test_other_commands_that_switch_branch(self):
+        self.feature()
+        self.assert_all("ask", [
+            "git rebase origin/main main && git push", "gh pr checkout 5 && git push",
+        ])
+        self.assert_all(None, ["git rebase origin/main && git push"])
+
+    def test_protected_branches_count_like_the_default_branch(self):
+        self.feature()
+        protected = ("develop", "release/*")
+        pushes = [
+            "git push origin develop", "git push origin release/1.2",
+            "git push origin HEAD:develop", "git push origin :release/1",
+        ]
+        self.assert_all("deny", pushes, protected=protected)
+        self.assert_all(None, ["git push origin feat/x", "git push origin developer"],
+                        protected=protected)
+        self.assert_all(None, pushes[:2])
+        self.feature("develop")
+        self.assert_all("deny", ["git push"], protected=protected)
+        self.set_url(MY_URL)
+        self.assert_all("ask", pushes, accounts=MINE, protected=protected)
+
+    def test_unreadable_config_asks_about_every_push(self):
+        self.feature()
+        verdict = git_guard.evaluate("git push origin feat/x", str(self.repo),
+                                     git_guard.Config(unreadable=True))
+        self.assertEqual(verdict.decision, "ask")
+        # not worded like a command the agent may rephrase and retry
+        self.assertIn("git-guard.json is invalid", verdict.reason)
+        self.assertNotIn("cannot read", verdict.reason)
+        self.assert_all("deny", ["git push origin main"], unreadable=True)
+        self.assert_all(None, ["git push -n", "git status"], unreadable=True)
+
+    def test_push_options_that_queue_a_merge_ask(self):
+        self.feature()
+        self.assert_all("ask", [
+            "git push -o merge_request.create -o merge_request.auto_merge origin feat/x",
+            "git push --push-option=merge_request.merge_when_pipeline_succeeds origin feat/x",
+            "git push -omerge_request.auto_merge origin feat/x",
+            "git push --push-o merge_request.auto_merge origin feat/x",
+            'git push -o "$OPT" origin feat/x',
+            "git -c push.pushOption=merge_request.auto_merge push origin feat/x",
+        ])
+        self.assert_all(None, [
+            "git push -o merge_request.create origin feat/x",
+            "git push -o merge_request.auto_merge=false origin feat/x",
+            'git push -o ci.variable="A=$B" origin feat/x',
+        ])
+        self.git("config", "push.pushOption", "merge_request.auto_merge")
+        self.assert_all("ask", ["git push origin feat/x"])
+
+    def test_unparsable_command_asks_only_when_it_mentions_git(self):
+        self.assert_all("ask", ['git push origin "main'])
+        self.assert_all(None, ['echo "oops'])
+
+    def test_deny_beats_ask_across_a_chain(self):
+        self.assert_all("deny", ["git push --tags; git push origin main"])
+
+
+class MergeRules(GuardCase):
+    def test_merges_ask_in_work_and_personal_repos(self):
+        commands = [
+            "gh pr merge 5 --squash", "gh pr merge --auto", "gh -R o/r pr merge 5",
+            "gh pr -R o/r merge 5", "gh api -X PUT repos/o/r/pulls/5/merge",
+            "gh api --method=PUT /repos/o/r/pulls/5/merge",
+            "gh api -XPUT 'repos/{owner}/{repo}/pulls/5/merge'",
+            "gh api -X PUT https://api.github.com/repos/o/r/pulls/5/merge",
+            "gh api repos/o/r/merges -f base=main -f head=x",
+            "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=a",
+            "gh api repos/o/r/git/refs --input body.json",
+            "gh api -X PUT repos/o/r/contents/f -f message=m",
+            "gh api repos/o/r/merge-upstream -f branch=main",
+            "gh api -X $METHOD repos/o/r/pulls/5/merge", 'gh api -X PUT "$URL"',
+            "gh api graphql -F query=@q.graphql", 'gh api graphql -f query="$Q"',
+            "gh api graphql --input body.json",
+        ]
+        commands += [
+            f"gh api graphql -f query='mutation{{{name}(input:{{}}){{clientMutationId}}}}'"
+            for name in ("mergePullRequest", "mergeBranch", "updateRef", "updateRefs",
+                         "deleteRef", "createCommitOnBranch", "enablePullRequestAutoMerge")
+        ]
+        self.assert_all("ask", commands)
+        self.set_url(MY_URL)
+        self.assert_all("ask", commands, accounts=MINE)
+
+    def test_reads_and_pr_creation_have_no_opinion(self):
+        self.assert_all(None, [
+            "gh pr create --fill", "gh pr view 5", "gh pr checks 5 --watch", "gh pr merge --help",
+            "gh api repos/o/r/pulls/5/merge", "gh api repos/o/r/git/refs",
+            "gh api -X GET repos/o/r/contents/f -f ref=main",
+            "gh api -X PATCH repos/o/r/pulls/5 -f base=main",
+            "gh api repos/o/r/issues/$N/comments -f body=hi",
+            "gh api graphql -f query='query($n:Int!){viewer{login}}' -F n=1",
+            "gh api repos/o/r/contents/f -H 'Accept: application/vnd.github.raw'",
+        ])
+
+
+class DeployRules(GuardCase):
+    def test_github_deploys_releases_and_protection_changes_ask(self):
+        commands = [
+            "gh workflow run deploy.yml --ref main", "gh -R o/r workflow run 1",
+            "gh release create v1.0.0", "gh release new v1.0.0 --notes x",
+            "gh api -X DELETE repos/o/r/branches/main/protection",
+            "gh api -X PUT repos/o/r/branches/release/1/protection --input p.json",
+            "gh api -X DELETE repos/o/r/rulesets/7",
+            "gh api repos/o/r/actions/workflows/deploy.yml/dispatches -f ref=main",
+            "gh api repos/o/r/dispatches -f event_type=deploy",
+            "gh api repos/o/r/releases -f tag_name=v1",
+            "gh api repos/o/r/deployments -f ref=main",
+        ]
+        commands += [
+            f"gh api graphql -f query='mutation{{{name}(input:{{}}){{clientMutationId}}}}'"
+            for name in ("createBranchProtectionRule", "deleteBranchProtectionRule",
+                         "updateBranchProtectionRule", "deleteRepositoryRuleset",
+                         "updateRepositoryRuleset", "createDeployment")
+        ]
+        self.assert_all("ask", commands)
+
+    def test_gitlab_merges_and_deploys_ask(self):
+        self.assert_all("ask", [
+            "glab mr merge 5", "glab mr accept 5 --yes", "glab -R g/p mr merge 5",
+            "glab mr create --fill --auto-merge", "glab mr new --auto-merge=true",
+            "glab ci run -b main", "glab ci create", "glab ci trigger deploy",
+            "glab pipeline run", "glab release create v1",
+            "glab api -X PUT projects/1/merge_requests/5/merge",
+            "glab api --method=POST projects/g%2Fp/pipeline -f ref=main",
+            "glab api projects/1/jobs/9/play -X POST",
+            "glab api -X DELETE projects/1/protected_branches/main",
+            "glab api projects/1/repository/commits --input c.json",
+            "glab api projects/1/releases --form tag_name=v1",
+            "glab api graphql -f query='mutation{x}'", "glab api graphql -F query=@q.graphql",
+            "env GITLAB_HOST=h glab mr merge 5", "bash -c 'glab mr merge 5'",
+            "glab mr checkout 5 && git push",
+        ])
+
+    def test_azure_completions_and_pipeline_runs_ask(self):
+        self.assert_all("ask", [
+            "az repos pr update --id 5 --status completed",
+            "az repos pr update --id=5 --status=Completed",
+            "az repos pr update --id 5 --status $STATE",
+            "az repos pr update --id 5 --auto-complete true",
+            "az repos pr update --id 5 --auto-complete",
+            "az repos pr update --id 5 --bypass-policy true",
+            "az repos pr create --title x --auto-complete true",
+            "az pipelines run --name deploy", "az pipelines build queue --definition-id 1",
+            "az pipelines release create --definition-id 1",
+            "az repos ref delete --name heads/feat", "sudo az pipelines run --id 1",
+        ])
+
+    def test_publishing_a_draft_release_asks(self):
+        self.assert_all("ask", [
+            "gh release edit v1.0 --draft=false", "gh release edit v1.0 -d=false",
+            'gh release edit v1.0 --draft="$DRAFT"', "gh -R o/r release edit v1 --draft=0",
+        ])
+        self.assert_all(None, [
+            "gh release edit v1.0 --notes x", "gh release edit v1.0 --draft",
+            "gh release edit v1.0 --draft=true",
+        ])
+
+    def test_gitlab_schedules_and_pipeline_triggers_ask(self):
+        self.assert_all("ask", [
+            "glab schedule run 4", "glab sched run 4 -R g/p", "glab skd run 4",
+            "glab ci run-trig -t tok -b main",
+            "glab api projects/:id/pipeline_schedules/4/play -X POST",
+        ])
+        self.assert_all(None, [
+            "glab schedule list", "glab api projects/1/pipeline_schedules",
+        ])
+
+    def test_github_deployment_approvals_ask(self):
+        self.assert_all("ask", [
+            "gh api repos/o/r/actions/runs/1/pending_deployments -f state=approved",
+            "gh api -X POST repos/o/r/actions/runs/1/approve",
+            "gh api repos/o/r/actions/runs/1/deployment_protection_rule -f state=approved",
+        ])
+        self.assert_all(None, [
+            "gh api repos/o/r/actions/runs/1/pending_deployments",
+            "gh api -X POST repos/o/r/actions/runs/1/rerun-failed-jobs",
+        ])
+
+    def test_ordinary_platform_commands_have_no_opinion(self):
+        self.feature()
+        self.assert_all(None, [
+            "gh workflow view deploy.yml", "gh workflow list", "gh release view v1",
+            "gh run rerun 5 --failed", "gh workflow run --help",
+            "gh api repos/o/r/branches/main/protection", "gh api repos/o/r/releases",
+            "glab mr create --fill", "glab mr create --auto-merge=false", "glab mr view 5",
+            "glab ci status", "glab ci retry lint", "glab mr merge --help",
+            "glab api projects/1/merge_requests",
+            "glab api -X PUT projects/1/merge_requests/5 -f title=x",
+            "glab api graphql -f query='query{currentUser{name}}'",
+            "az repos pr create --title x --description y",
+            "az repos pr update --id 5 --status abandoned",
+            "az repos pr update --id 5 --auto-complete false",
+            "az repos pr show --id 5", "az pipelines list", "az login", "find . -name az",
+        ])
+
+
+class EntryPoint(GuardCase):
+    def run_main(self, stdin):
+        output = io.StringIO()
+        self.assertEqual(git_guard.main(io.StringIO(stdin), output), 0)
+        text = output.getvalue()
+        return json.loads(text)["hookSpecificOutput"] if text else None
+
+    def event(self, command, tool="Bash"):
+        return json.dumps({"tool_name": tool, "cwd": str(self.repo),
+                           "tool_input": {"command": command}})
+
+    def test_main_round_trip(self):
+        output = self.run_main(self.event("git push origin main"))
+        self.assertEqual(output["hookEventName"], "PreToolUse")
+        self.assertEqual(output["permissionDecision"], "deny")
+        self.assertIn("work repo", output["permissionDecisionReason"])
+        self.assertIsNone(self.run_main(self.event("ls")))
+
+    def test_main_reads_the_accounts_file(self):
+        self.set_url(MY_URL)
+        (self.tmp / ".claude").mkdir()
+        (self.tmp / ".claude" / "git-guard.json").write_text(
+            '{"personal_accounts": ["github.com/me"]}')
+        output = self.run_main(self.event("git push origin main"))
+        self.assertEqual(output["permissionDecision"], "ask")
+
+    def test_main_reads_the_protected_branches(self):
+        self.feature()
+        (self.tmp / ".claude").mkdir()
+        (self.tmp / ".claude" / "git-guard.json").write_text(
+            '{"protected_branches": ["feat/*"]}')
+        output = self.run_main(self.event("git push"))
+        self.assertEqual(output["permissionDecision"], "deny")
+
+    def test_main_asks_about_other_tools_it_cannot_read(self):
+        for command in ('glab mr merge "5', 'az pipelines run "x'):
+            output = self.run_main(self.event(command))
+            self.assertEqual(output["permissionDecision"], "ask", command)
+
+    def test_main_asks_when_checking_fails(self):
+        with mock.patch.object(git_guard, "evaluate", side_effect=RuntimeError("boom")):
+            for command in ("git push", "gh pr merge 1"):
+                output = self.run_main(self.event(command))
+                self.assertEqual(output["permissionDecision"], "ask", command)
+            self.assertIsNone(self.run_main(self.event("ls")))
+
+    def test_main_asks_when_git_times_out(self):
+        timeout = subprocess.TimeoutExpired("git", 5)
+        with mock.patch.object(git_guard.subprocess, "run", side_effect=timeout):
+            output = self.run_main(self.event("git push"))
+        self.assertEqual(output["permissionDecision"], "ask")
+
+    def test_main_ignores_what_it_is_not_for(self):
+        self.assertIsNone(self.run_main("not json"))
+        self.assertIsNone(self.run_main("[]"))
+        self.assertIsNone(self.run_main(self.event("git push origin main", tool="Read")))
+        self.assertEqual(self.run_main(self.event('git push "x'))["permissionDecision"], "ask")
+
+    def test_script_runs_as_a_hook(self):
+        done = subprocess.run([sys.executable, str(SCRIPT)], input=self.event("git push"),
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+
+class Settings(unittest.TestCase):
+    def test_load_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "git-guard.json"
+            self.assertEqual(git_guard.load_config(path), git_guard.Config())
+            for bad in ("{", "[]", '{"personal_accounts": "me"}',
+                        '{"protected_branches": "develop"}',
+                        '{"protected_branch": ["develop"]}',
+                        '{"protected_branches": ["develop", null]}',
+                        '{"personal_accounts": ["github.com/me", 3]}'):
+                path.write_text(bad)
+                self.assertEqual(git_guard.load_config(path),
+                                 git_guard.Config(unreadable=True), bad)
+            path.write_text("{}")
+            self.assertEqual(git_guard.load_config(path), git_guard.Config())
+            path.write_text(json.dumps({"personal_accounts": ["GitHub.com/Me/"],
+                                        "protected_branches": ["develop"]}))
+            self.assertEqual(git_guard.load_config(path),
+                             git_guard.Config(MINE, ("develop",)))
+
+
+if __name__ == "__main__":
+    unittest.main()
