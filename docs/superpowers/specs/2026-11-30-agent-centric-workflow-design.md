@@ -106,6 +106,26 @@ Register the hook, verify it live, and only then remove the `ask` rules for
 - References to the old rule in `~/.claude/reference/engineering-standards.md`
   and `~/.claude/skills/fanout-reconcile/SKILL.md` (neither is synced).
 
+## 5. Amendment: work machines (approved after review)
+
+The repo is also used on work machines.
+
+- `git-guard.json` gains `protected_branches` (patterns), guarded like the
+  default branch. An invalid file makes every push ask.
+- The hook also asks before: GitLab push options that queue an auto-merge;
+  GitHub workflow runs and releases; GitLab merges, pipeline runs and
+  releases; Azure PR completion, pipeline runs and ref changes; and `gh api` /
+  `glab api` writes that do the same or remove branch protection. Rerunning a
+  CI job stays unguarded, because fixing CI needs it.
+- `SYNC_SKIP="claude-md"` leaves out only `CLAUDE.md`.
+- `CLAUDE.md` imports `~/.claude/CLAUDE.local.md`, which is never synced.
+- The sync warns while the hook is unregistered.
+- References to files the repo does not carry are marked optional.
+- CI runs the hook tests on Python 3.9 and on macOS.
+- Guard rule wording: "If a guard denies a command, follow its reason and never
+  achieve the same effect another way. If it asks only because it can't read
+  the command, you may rerun it in a plainer form it can check."
+
 ## Verification
 
 - Hook unit tests, at least 80% coverage; existing suites stay green.

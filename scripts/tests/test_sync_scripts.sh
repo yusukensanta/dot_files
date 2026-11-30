@@ -1246,6 +1246,60 @@ test_claude_git_guard_sync() {
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
+test_claude_work_machine_sync() {
+    local desc="work machine: SYNC_SKIP=claude-md keeps CLAUDE.md out of both directions but installs the hook; CLAUDE.local.md stays on the host; an unregistered hook is reported"
+    local work; work="$(mktemp -d)"
+    local repo="$work/repo" good=true home="$work/home" out
+    mkdir -p "$repo" "$home/.claude"
+    cp -R "$SCRIPTS_DIR/../claude" "$repo/claude"
+    echo "employer rules" > "$home/.claude/CLAUDE.md"; chmod 600 "$home/.claude/CLAUDE.md"
+    echo "work-only secret rule" > "$home/.claude/CLAUDE.local.md"
+
+    # push SKIP: run sync_claude_config with that SYNC_SKIP, print its output
+    push() (
+        export HOME="$home" SYNC_SKIP="$1"
+        cd "$SCRIPTS_DIR" || exit 1
+        source ./sync_to_host.sh --yes >/dev/null
+        # shellcheck disable=SC2034  # read by sync_claude_config
+        REPO_DIR="$repo" OS=Darwin
+        sync_claude_config 2>&1
+    )
+    out="$(push claude-md)"
+    [[ "$(cat "$home/.claude/CLAUDE.md")" == "employer rules" && "$(fmode "$home/.claude/CLAUDE.md")" == "600" ]] \
+        || { good=false; echo "    SYNC_SKIP=claude-md changed the host's CLAUDE.md"; }
+    [[ -x "$home/.claude/hooks/git_guard.py" ]] || { good=false; echo "    SYNC_SKIP=claude-md also skipped the hook"; }
+    [[ "$out" == *"git_guard is not registered"* ]] || { good=false; echo "    no warning without a registered hook"; }
+    # a mention outside hooks is not a registration
+    echo '{"permissions":{"allow":["Bash(python3 git_guard.py)"]}}' > "$home/.claude/settings.json"
+    [[ "$(push claude-md)" == *"git_guard is not registered"* ]] || { good=false; echo "    a permission entry counted as registration"; }
+    echo '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"python3 ~/.claude/hooks/git_guard.py"}]}]}}' \
+        > "$home/.claude/settings.json"
+    [[ "$(push claude-md)" != *"git_guard is not registered"* ]] || { good=false; echo "    warned although the hook is registered"; }
+    (cd "$SCRIPTS_DIR" && HOME="$home" SYNC_SKIP=claude-md bash ./sync_to_host.sh --yes --dry-run >/dev/null 2>&1) \
+        || { good=false; echo "    claude-md is not an accepted SYNC_SKIP name"; }
+
+    # pull SKIP REPO: run pull_claude_config into REPO
+    pull() (
+        export HOME="$home" SYNC_SKIP="$1"
+        cd "$SCRIPTS_DIR" || exit 1
+        source ./sync_here.sh --yes >/dev/null
+        # shellcheck disable=SC2034  # read by pull_claude_config
+        REPO_DIR="$2"
+        pull_claude_config >/dev/null 2>&1
+    )
+    local skipping="$work/skipping" pulling="$work/pulling"
+    cp -R "$repo" "$skipping"; cp -R "$repo" "$pulling"
+    pull claude-md "$skipping"
+    cmp -s "$repo/claude/CLAUDE.md" "$skipping/claude/CLAUDE.md" || { good=false; echo "    the employer's CLAUDE.md reached the repo"; }
+    pull "" "$pulling"
+    grep -q 'employer rules' "$pulling/claude/CLAUDE.md" || { good=false; echo "    CLAUDE.md not pulled without the skip"; }
+    ! grep -rq 'work-only secret rule' "$skipping/claude" "$pulling/claude" || { good=false; echo "    CLAUDE.local.md reached the repo"; }
+    grep -qx '@~/.claude/CLAUDE.local.md' "$SCRIPTS_DIR/../claude/CLAUDE.md" || { good=false; echo "    CLAUDE.md does not import CLAUDE.local.md"; }
+    unset -f push pull
+    rm -rf "$work"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
 test_claude_statusline_shows_effort() {
     local desc="statusline-command.sh: shows the session's effort level after the model (line 2), nothing when the input has none, and no escape codes from the input"
     local script="$SCRIPTS_DIR/../claude/statusline-command.sh" good=true work out plain
@@ -1698,6 +1752,7 @@ test_claude_statusline_extract
 test_claude_sync_round_trip
 test_claude_hagent_sync
 test_claude_git_guard_sync
+test_claude_work_machine_sync
 test_claude_statusline_shows_effort
 test_claude_statusline_cache_hint
 test_claude_repo_files_publishable

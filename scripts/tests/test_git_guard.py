@@ -77,8 +77,9 @@ class GuardCase(unittest.TestCase):
     def feature(self, name="feat/x"):
         self.git("switch", "-q", "-c", name)
 
-    def decide(self, command, accounts=frozenset(), cwd=None):
-        verdict = git_guard.evaluate(command, str(cwd or self.repo), accounts)
+    def decide(self, command, accounts=frozenset(), cwd=None, **settings):
+        config = git_guard.Config(accounts, **settings)
+        verdict = git_guard.evaluate(command, str(cwd or self.repo), config)
         return None if verdict is None else verdict.decision
 
     def assert_all(self, expected, commands, **kwargs):
@@ -153,7 +154,7 @@ class PushRules(GuardCase):
     def test_unset_remote_head_asks_except_for_main(self):
         self.git("symbolic-ref", "-d", "refs/remotes/origin/HEAD")
         self.feature()
-        verdict = git_guard.evaluate("git push origin feat/x", str(self.repo), frozenset())
+        verdict = git_guard.evaluate("git push origin feat/x", str(self.repo))
         self.assertEqual(verdict.decision, "ask")
         self.assertIn("set-head origin -a", verdict.reason)
         self.assert_all("deny", ["git push origin main"])
@@ -256,6 +257,46 @@ class PushRules(GuardCase):
         ])
         self.assert_all(None, ["git rebase origin/main && git push"])
 
+    def test_protected_branches_count_like_the_default_branch(self):
+        self.feature()
+        protected = ("develop", "release/*")
+        pushes = [
+            "git push origin develop", "git push origin release/1.2",
+            "git push origin HEAD:develop", "git push origin :release/1",
+        ]
+        self.assert_all("deny", pushes, protected=protected)
+        self.assert_all(None, ["git push origin feat/x", "git push origin developer"],
+                        protected=protected)
+        self.assert_all(None, pushes[:2])
+        self.feature("develop")
+        self.assert_all("deny", ["git push"], protected=protected)
+        self.set_url(MY_URL)
+        self.assert_all("ask", pushes, accounts=MINE, protected=protected)
+
+    def test_unreadable_config_asks_about_every_push(self):
+        self.feature()
+        self.assert_all("ask", ["git push origin feat/x"], unreadable=True)
+        self.assert_all("deny", ["git push origin main"], unreadable=True)
+        self.assert_all(None, ["git push -n", "git status"], unreadable=True)
+
+    def test_push_options_that_queue_a_merge_ask(self):
+        self.feature()
+        self.assert_all("ask", [
+            "git push -o merge_request.create -o merge_request.auto_merge origin feat/x",
+            "git push --push-option=merge_request.merge_when_pipeline_succeeds origin feat/x",
+            "git push -omerge_request.auto_merge origin feat/x",
+            "git push --push-o merge_request.auto_merge origin feat/x",
+            'git push -o "$OPT" origin feat/x',
+            "git -c push.pushOption=merge_request.auto_merge push origin feat/x",
+        ])
+        self.assert_all(None, [
+            "git push -o merge_request.create origin feat/x",
+            "git push -o merge_request.auto_merge=false origin feat/x",
+            'git push -o ci.variable="A=$B" origin feat/x',
+        ])
+        self.git("config", "push.pushOption", "merge_request.auto_merge")
+        self.assert_all("ask", ["git push origin feat/x"])
+
     def test_unparsable_command_asks_only_when_it_mentions_git(self):
         self.assert_all("ask", ['git push origin "main'])
         self.assert_all(None, ['echo "oops'])
@@ -302,6 +343,76 @@ class MergeRules(GuardCase):
         ])
 
 
+class DeployRules(GuardCase):
+    def test_github_deploys_releases_and_protection_changes_ask(self):
+        commands = [
+            "gh workflow run deploy.yml --ref main", "gh -R o/r workflow run 1",
+            "gh release create v1.0.0", "gh release new v1.0.0 --notes x",
+            "gh api -X DELETE repos/o/r/branches/main/protection",
+            "gh api -X PUT repos/o/r/branches/release/1/protection --input p.json",
+            "gh api -X DELETE repos/o/r/rulesets/7",
+            "gh api repos/o/r/actions/workflows/deploy.yml/dispatches -f ref=main",
+            "gh api repos/o/r/dispatches -f event_type=deploy",
+            "gh api repos/o/r/releases -f tag_name=v1",
+            "gh api repos/o/r/deployments -f ref=main",
+        ]
+        commands += [
+            f"gh api graphql -f query='mutation{{{name}(input:{{}}){{clientMutationId}}}}'"
+            for name in ("createBranchProtectionRule", "deleteBranchProtectionRule",
+                         "updateBranchProtectionRule", "deleteRepositoryRuleset",
+                         "updateRepositoryRuleset", "createDeployment")
+        ]
+        self.assert_all("ask", commands)
+
+    def test_gitlab_merges_and_deploys_ask(self):
+        self.assert_all("ask", [
+            "glab mr merge 5", "glab mr accept 5 --yes", "glab -R g/p mr merge 5",
+            "glab mr create --fill --auto-merge", "glab mr new --auto-merge=true",
+            "glab ci run -b main", "glab ci create", "glab ci trigger deploy",
+            "glab pipeline run", "glab release create v1",
+            "glab api -X PUT projects/1/merge_requests/5/merge",
+            "glab api --method=POST projects/g%2Fp/pipeline -f ref=main",
+            "glab api projects/1/jobs/9/play -X POST",
+            "glab api -X DELETE projects/1/protected_branches/main",
+            "glab api projects/1/repository/commits --input c.json",
+            "glab api projects/1/releases --form tag_name=v1",
+            "glab api graphql -f query='mutation{x}'", "glab api graphql -F query=@q.graphql",
+            "env GITLAB_HOST=h glab mr merge 5", "bash -c 'glab mr merge 5'",
+            "glab mr checkout 5 && git push",
+        ])
+
+    def test_azure_completions_and_pipeline_runs_ask(self):
+        self.assert_all("ask", [
+            "az repos pr update --id 5 --status completed",
+            "az repos pr update --id=5 --status=Completed",
+            "az repos pr update --id 5 --status $STATE",
+            "az repos pr update --id 5 --auto-complete true",
+            "az repos pr update --id 5 --auto-complete",
+            "az repos pr update --id 5 --bypass-policy true",
+            "az repos pr create --title x --auto-complete true",
+            "az pipelines run --name deploy", "az pipelines build queue --definition-id 1",
+            "az pipelines release create --definition-id 1",
+            "az repos ref delete --name heads/feat", "sudo az pipelines run --id 1",
+        ])
+
+    def test_ordinary_platform_commands_have_no_opinion(self):
+        self.feature()
+        self.assert_all(None, [
+            "gh workflow view deploy.yml", "gh workflow list", "gh release view v1",
+            "gh run rerun 5 --failed", "gh workflow run --help",
+            "gh api repos/o/r/branches/main/protection", "gh api repos/o/r/releases",
+            "glab mr create --fill", "glab mr create --auto-merge=false", "glab mr view 5",
+            "glab ci status", "glab ci retry lint", "glab mr merge --help",
+            "glab api projects/1/merge_requests",
+            "glab api -X PUT projects/1/merge_requests/5 -f title=x",
+            "glab api graphql -f query='query{currentUser{name}}'",
+            "az repos pr create --title x --description y",
+            "az repos pr update --id 5 --status abandoned",
+            "az repos pr update --id 5 --auto-complete false",
+            "az repos pr show --id 5", "az pipelines list", "az login", "find . -name az",
+        ])
+
+
 class EntryPoint(GuardCase):
     def run_main(self, stdin):
         output = io.StringIO()
@@ -327,6 +438,19 @@ class EntryPoint(GuardCase):
             '{"personal_accounts": ["github.com/me"]}')
         output = self.run_main(self.event("git push origin main"))
         self.assertEqual(output["permissionDecision"], "ask")
+
+    def test_main_reads_the_protected_branches(self):
+        self.feature()
+        (self.tmp / ".claude").mkdir()
+        (self.tmp / ".claude" / "git-guard.json").write_text(
+            '{"protected_branches": ["feat/*"]}')
+        output = self.run_main(self.event("git push"))
+        self.assertEqual(output["permissionDecision"], "deny")
+
+    def test_main_asks_about_other_tools_it_cannot_read(self):
+        for command in ('glab mr merge "5', 'az pipelines run "x'):
+            output = self.run_main(self.event(command))
+            self.assertEqual(output["permissionDecision"], "ask", command)
 
     def test_main_asks_when_checking_fails(self):
         with mock.patch.object(git_guard, "evaluate", side_effect=RuntimeError("boom")):
@@ -355,16 +479,22 @@ class EntryPoint(GuardCase):
             json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
 
 
-class Accounts(unittest.TestCase):
-    def test_load_accounts(self):
+class Settings(unittest.TestCase):
+    def test_load_config(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "git-guard.json"
-            self.assertEqual(git_guard.load_accounts(path), frozenset())
-            for bad in ("{", "[]", '{"personal_accounts": "me"}', '{"other": 1}'):
+            self.assertEqual(git_guard.load_config(path), git_guard.Config())
+            for bad in ("{", "[]", '{"personal_accounts": "me"}',
+                        '{"protected_branches": "develop"}'):
                 path.write_text(bad)
-                self.assertEqual(git_guard.load_accounts(path), frozenset(), bad)
-            path.write_text(json.dumps({"personal_accounts": ["GitHub.com/Me/", 3]}))
-            self.assertEqual(git_guard.load_accounts(path), MINE)
+                self.assertEqual(git_guard.load_config(path),
+                                 git_guard.Config(unreadable=True), bad)
+            path.write_text('{"other": 1}')
+            self.assertEqual(git_guard.load_config(path), git_guard.Config())
+            path.write_text(json.dumps({"personal_accounts": ["GitHub.com/Me/", 3],
+                                        "protected_branches": ["develop"]}))
+            self.assertEqual(git_guard.load_config(path),
+                             git_guard.Config(MINE, ("develop",)))
 
 
 if __name__ == "__main__":

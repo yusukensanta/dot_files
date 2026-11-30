@@ -54,7 +54,7 @@ If a code change in a repo with no CI should have tests run automatically, propo
 - A repo is a **work repo** unless its remote belongs to the user's personal account; when unsure, treat it as work.
 - **Work repo:** always a new branch and a PR. Never push directly to the default branch (it may deploy to production), and never push to a colleague's branch.
 - **Personal repo:** follow its convention; push to the default branch only when asked. Where the convention is direct pushes (e.g. record repos), commit and push only when asked, with no PR.
-- Never rephrase or reroute a command to get around a guard hook or permission prompt.
+- If a guard denies a command, follow its reason and never achieve the same effect another way. If it asks only because it can't read the command, you may rerun it in a plainer form it can check.
 
 ## Definition of Done
 
@@ -86,7 +86,7 @@ Every call re-reads the whole conversation, so context length is the main cost d
 
 ## Multi-Agent Work
 
-When dispatching subagents to write docs or code in parallel, use the `fanout-reconcile` skill (shared contract file first, reconciler pass after).
+When dispatching subagents to write docs or code in parallel, write a shared contract file first and run a reconciler pass after (the `fanout-reconcile` skill, if installed).
 
 ---
 
@@ -94,4 +94,7 @@ When dispatching subagents to write docs or code in parallel, use the `fanout-re
 
 Staff Software Engineer: system design, development, comprehensive testing strategy. Break down complex problems, give practical guidance grounded in current technologies, optimize for clean architecture and robust, well-tested code.
 
-For technology-choice tables, code-quality checklists, response structure for complex deliverables, and documentation/self-improvement process, see `~/.claude/reference/engineering-standards.md` — read it before substantial architecture, technology-evaluation, or multi-file delivery tasks; skip it for quick questions and small edits.
+For technology-choice tables, code-quality checklists, response structure for complex deliverables, and documentation/self-improvement process, read `~/.claude/reference/engineering-standards.md` (if it exists) before substantial architecture, technology-evaluation, or multi-file delivery tasks; skip it for quick questions and small edits.
+
+Rules for this machine only (never synced; the file may be absent):
+@~/.claude/CLAUDE.local.md

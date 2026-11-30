@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook that guards pushes and pull request merges.
+"""Claude Code PreToolUse hook that guards pushes, merges and deploy commands.
 
 It reads the text of a Bash command, so it catches mistakes; it is not a
 security boundary. Anything about a push it cannot work out is put to the user.
@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import NamedTuple, TextIO
 
@@ -22,6 +23,10 @@ WRAPPERS = {"env", "command", "builtin", "nohup", "time", "timeout", "sudo", "ni
             "stdbuf", "setsid", "exec", "xargs", "coproc", "find"}
 RISKY_PUSH_FLAGS = ("force", "force-with-lease", "delete", "prune", "tags", "follow-tags",
                     "all", "branches", "mirror")
+AUTO_MERGE_OPTIONS = ("merge_request.auto_merge", "merge_request.merge_when_pipeline_succeeds")
+# The tools whose commands are judged; a command naming none of them is left alone.
+TOOLS = {"git", "gh", "glab", "az"}
+MENTIONS_TOOL = re.compile(r"\b(git|gh|glab|az)\b")
 ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*\+?=")
 HEREDOC_WORD = re.compile(r"-?[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z_][\w.-]*))")
 URL_OWNER = (
@@ -272,27 +277,52 @@ def url_owner(url: str) -> str | None:
     return None
 
 
-def load_accounts(path: Path) -> frozenset[str]:
-    """Owners ("host/account") of personal repos; none known means all are work."""
+class Config(NamedTuple):
+    """Per-machine settings. With no accounts known, every repo is work."""
+
+    accounts: frozenset[str] = frozenset()  # "host/account" of personal repos
+    protected: tuple[str, ...] = ()  # branch patterns guarded like the default
+    unreadable: bool = False
+
+
+def load_config(path: Path) -> Config:
     try:
-        accounts = json.loads(path.read_text())["personal_accounts"]
-        if not isinstance(accounts, list):
-            return frozenset()
-    except (OSError, ValueError, KeyError, TypeError):
-        return frozenset()
-    return frozenset(a.lower().rstrip("/") for a in accounts if isinstance(a, str))
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        return Config()
+    except (OSError, ValueError):
+        return Config(unreadable=True)
+    if not isinstance(data, dict):
+        return Config(unreadable=True)
+    accounts = data.get("personal_accounts", [])
+    protected = data.get("protected_branches", [])
+    if not (isinstance(accounts, list) and isinstance(protected, list)):
+        return Config(unreadable=True)
+    return Config(
+        frozenset(a.lower().rstrip("/") for a in accounts if isinstance(a, str)),
+        tuple(p for p in protected if isinstance(p, str)),
+    )
+
+
+def attached(value: str, source: Word) -> Word:
+    """A value cut out of `source`, as dynamic as the word it came from."""
+    word = Word(value)
+    word.dynamic = source.dynamic
+    return word
 
 
 class Push(NamedTuple):
     flags: set[str]
     repo_option: str | None
     positional: list[Word]
+    options: list[Word]  # push options, sent to the server
 
 
 def parse_push(args: list[Word]) -> Push:
     short = {"f": "force", "d": "delete", "n": "dry-run", "h": "help"}
     flags: set[str] = set()
     positional: list[Word] = []
+    options: list[Word] = []
     repo_option = None
     rest = iter(args)
     for arg in rest:
@@ -300,7 +330,9 @@ def parse_push(args: list[Word]) -> Push:
             positional.extend(rest)
         elif arg.startswith("--"):
             name, equals, value = arg[2:].partition("=")
-            if name in ("push-option", "receive-pack", "exec", "repo"):
+            if name.startswith("push-o"):
+                options.append(attached(value, arg) if equals else next(rest, Word("")))
+            elif name in ("receive-pack", "exec", "repo"):
                 value = value if equals else next(rest, "")
                 if name == "repo":
                     repo_option = value
@@ -312,17 +344,28 @@ def parse_push(args: list[Word]) -> Push:
         elif arg.startswith("-") and len(arg) > 1:
             for position, letter in enumerate(arg[1:], start=1):
                 if letter == "o":
-                    if position == len(arg) - 1:
-                        next(rest, None)
+                    value = arg[position + 1:]
+                    options.append(attached(value, arg) if value else next(rest, Word("")))
                     break
                 flags.add(short.get(letter, letter))
         else:
             positional.append(arg)
-    return Push(flags, repo_option, positional)
+    return Push(flags, repo_option, positional, options)
+
+
+def judge_push_options(options: list[Word]) -> list[str]:
+    reasons = []
+    for option in options:
+        name, _, value = option.partition("=")
+        if name in AUTO_MERGE_OPTIONS and value.lower() != "false":
+            reasons.append("queues an automatic merge")
+        elif name.startswith("$"):
+            reasons.append("cannot tell what this push option does")
+    return reasons
 
 
 def judge_push(args: list[Word], repo: Repo, switched: bool,
-               accounts: frozenset[str]) -> Verdict | None:
+               config: Config) -> Verdict | None:
     push = parse_push(args)
     if push.flags & {"dry-run", "help"}:
         return None
@@ -345,7 +388,7 @@ def judge_push(args: list[Word], repo: Repo, switched: bool,
         urls = [remote]
     else:
         return ask(f"unknown remote '{remote}'")
-    personal = all(url_owner(url) in accounts for url in urls)
+    personal = all(url_owner(url) in config.accounts for url in urls)
 
     head = repo.query("symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD")
     prefix = f"refs/remotes/{remote}/"
@@ -362,6 +405,11 @@ def judge_push(args: list[Word], repo: Repo, switched: bool,
         reasons.append("deletes remote refs")
     if push.flags & {"tags", "follow-tags"}:
         reasons.append("pushes tags")
+    reasons += judge_push_options(push.options or [
+        Word(o) for o in (repo.query("config", "--get-all", "push.pushOption") or "").splitlines()
+    ])
+    if config.unreadable:
+        reasons.append("cannot read ~/.claude/git-guard.json, so protected branches are unknown")
 
     refspecs = list(push.positional[1:])
     unknown_current = switched or current is None
@@ -423,10 +471,13 @@ def judge_push(args: list[Word], repo: Repo, switched: bool,
         else:
             branches.append(current)
 
-    if reaches_default or any(branch in defaults for branch in branches):
+    if reaches_default or any(
+        branch in defaults or any(fnmatchcase(branch, p) for p in config.protected)
+        for branch in branches
+    ):
         if personal:
-            return ask("push to the default branch of a personal repo")
-        return Verdict("deny", "direct push to the default branch of a work repo; "
+            return ask("push to a default or protected branch of a personal repo")
+        return Verdict("deny", "direct push to a default or protected branch of a work repo; "
                                "push a new branch and open a pull request")
     if branches and head is None:
         reasons.append(f"the default branch of '{remote}' is unknown "
@@ -434,20 +485,34 @@ def judge_push(args: list[Word], repo: Repo, switched: bool,
     return ask("; ".join(dict.fromkeys(reasons))) if reasons else None
 
 
-# --- gh -----------------------------------------------------------------------
+# --- gh and glab --------------------------------------------------------------
 
-GH_FIELDS = {"-f", "-F", "--field", "--raw-field"}
-GH_OTHER_VALUES = {"-H", "--header", "-q", "--jq", "-t", "--template", "-p", "--preview",
-                   "--hostname", "--cache", "-R", "--repo"}
-REF_WRITES = re.compile(
+API_FIELDS = {"-f", "-F", "--field", "--raw-field", "--form"}
+API_OTHER_VALUES = {"-H", "--header", "-q", "--jq", "-t", "--template", "-p", "--preview",
+                    "--hostname", "--cache", "-R", "--repo", "--output"}
+GH_REF_WRITES = re.compile(
     r"(^|/)(pulls/[^/]+/merge|merges|merge-upstream|git/refs(/.*)?|contents(/.*)?)$")
-REF_MUTATIONS = re.compile(
+GH_DEPLOY_WRITES = re.compile(
+    r"(^|/)(branches/.+/(protection(/.*)?|rename)|rulesets(/.*)?|dispatches|"
+    r"releases(/.*)?|deployments(/.*)?)$")
+GH_REF_MUTATIONS = re.compile(
     r"\b(mergePullRequest|mergeBranch|createRef|updateRefs?|deleteRef|"
     r"createCommitOnBranch|enablePullRequestAutoMerge|enqueuePullRequest)\b")
+GH_DEPLOY_MUTATIONS = re.compile(
+    r"\b((create|update|delete)(BranchProtectionRule|RepositoryRuleset)|createDeployment)\b")
+GLAB_WRITES = re.compile(
+    r"(^|/)(merge_requests/[^/]+/merge|merge_trains(/.*)?|"
+    r"repository/(branches|files|commits|tags|merged_branches)(/.*)?|"
+    r"protected_(branches|tags)(/.*)?|releases(/.*)?|deployments(/.*)?|"
+    r"pipeline|trigger/pipeline|jobs/[^/]+/play)$")
+GITHUB_CHANGE = "changes a branch or merges through the GitHub API"
+DEPLOY_CHANGE = "deploys, publishes or changes branch protection through the GitHub API"
+GITLAB_CHANGE = "merges, deploys or changes a branch through the GitLab API"
 
 
-def judge_gh(args: list[Word]) -> Verdict | None:
-    positional: list[Word] = []
+def subcommand(args: list[Word]) -> list[str]:
+    """The first three words that are neither flags nor the repository flag's value."""
+    positional: list[str] = []
     rest = iter(args)
     for arg in rest:
         if arg in ("-R", "--repo"):
@@ -456,16 +521,67 @@ def judge_gh(args: list[Word]) -> Verdict | None:
             positional.append(arg)
         if len(positional) == 3:
             break
-    if positional[:2] == ["pr", "merge"]:
-        return None if "--help" in args else ask("merges a pull request")
-    if positional[:2] == ["repo", "sync"] and len(positional) == 3:
-        return ask("updates a branch of a remote repository")
-    if positional[:1] == ["api"]:
+    return positional
+
+
+def judge_gh(args: list[Word]) -> Verdict | None:
+    words = subcommand(args)
+    if words[:1] == ["api"]:
         return judge_gh_api(args[args.index("api") + 1:])
+    if "--help" in args:
+        return None
+    if words[:2] == ["pr", "merge"]:
+        return ask("merges a pull request")
+    if words[:2] == ["repo", "sync"] and len(words) == 3:
+        return ask("updates a branch of a remote repository")
+    if words[:2] == ["workflow", "run"]:
+        return ask("starts a workflow, which may deploy")
+    if words[:2] in (["release", "create"], ["release", "new"]):
+        return ask("publishes a release")
     return None
 
 
-def judge_gh_api(args: list[Word]) -> Verdict | None:
+def judge_glab(args: list[Word]) -> Verdict | None:
+    words = subcommand(args)
+    if words[:1] == ["api"]:
+        return judge_glab_api(args[args.index("api") + 1:])
+    if "--help" in args or "-h" in args:
+        return None
+    group, action = (words + ["", ""])[:2]
+    if group == "mr" and action in ("merge", "accept"):
+        return ask("merges a merge request")
+    if group == "mr" and action in ("create", "new") and any(
+        a == "--auto-merge" or (a.startswith("--auto-merge=") and not a.endswith("=false"))
+        for a in args
+    ):
+        return ask("queues an automatic merge")
+    if group in ("ci", "pipe", "pipeline") and action in ("run", "create", "trigger"):
+        return ask("starts a pipeline or job, which may deploy")
+    if group == "release" and action == "create":
+        return ask("publishes a release")
+    return None
+
+
+class ApiCall(NamedTuple):
+    method: Word | None
+    endpoint: Word | None
+    path: str
+    fields: list[Word]
+    from_file: bool
+
+    def writes(self) -> bool:
+        if self.method is not None and not self.method.dynamic:
+            return self.method.upper() not in ("GET", "HEAD")
+        return self.method is not None or bool(self.fields) or self.from_file
+
+    def unreadable_query(self) -> bool:
+        return self.from_file or any(
+            f.startswith("query=") and (f.startswith("query=@") or f.dynamic)
+            for f in self.fields
+        )
+
+
+def parse_api(args: list[Word]) -> ApiCall:
     method: Word | None = None
     endpoint: Word | None = None
     fields: list[Word] = []
@@ -480,40 +596,94 @@ def judge_gh_api(args: list[Word]) -> Verdict | None:
         else:
             name, value = arg[:2], arg[2:]
             equals, value = value, value[1:] if value.startswith("=") else value
-        if name not in GH_FIELDS | GH_OTHER_VALUES | {"-X", "--method", "--input"}:
+        if name not in API_FIELDS | API_OTHER_VALUES | {"-X", "--method", "--input"}:
             continue
-        if equals:
-            attached = Word(value)
-            attached.dynamic = arg.dynamic
-        else:
-            attached = next(rest, Word(""))
+        given = attached(value, arg) if equals else next(rest, Word(""))
         if name in ("-X", "--method"):
-            method = attached
-        elif name in GH_FIELDS:
-            fields.append(attached)
+            method = given
+        elif name in API_FIELDS:
+            fields.append(given)
         elif name == "--input":
             from_file = True
-
     path = re.sub(r"^https?://[^/]+", "", str(endpoint or "")).split("?")[0].strip("/")
-    if path == "graphql":
-        if from_file or any(
-            f.startswith("query=") and (f.startswith("query=@") or f.dynamic) for f in fields
-        ):
+    return ApiCall(method, endpoint, path, fields, from_file)
+
+
+def unknown_target(call: ApiCall) -> bool:
+    return bool(call.endpoint is not None and call.endpoint.dynamic
+                and call.path.startswith("$"))
+
+
+def judge_gh_api(args: list[Word]) -> Verdict | None:
+    call = parse_api(args)
+    if call.path == "graphql":
+        if call.unreadable_query():
             return ask("cannot read this GraphQL query")
-        if any(REF_MUTATIONS.search(f) for f in fields):
-            return ask("changes a branch or merges through the GitHub API")
+        for pattern, reason in ((GH_REF_MUTATIONS, GITHUB_CHANGE),
+                                (GH_DEPLOY_MUTATIONS, DEPLOY_CHANGE)):
+            if any(pattern.search(f) for f in call.fields):
+                return ask(reason)
         return None
-    if method is not None and not method.dynamic:
-        writes = method.upper() not in ("GET", "HEAD")
-    else:
-        writes = method is not None or bool(fields) or from_file
-    if not writes:
+    if not call.writes():
         return None
-    if endpoint is not None and endpoint.dynamic and path.startswith("$"):
+    if unknown_target(call):
         return ask("cannot tell what this API call changes")
-    if REF_WRITES.search(path):
-        return ask("changes a branch or merges through the GitHub API")
+    if GH_REF_WRITES.search(call.path):
+        return ask(GITHUB_CHANGE)
+    if GH_DEPLOY_WRITES.search(call.path):
+        return ask(DEPLOY_CHANGE)
     return None
+
+
+def judge_glab_api(args: list[Word]) -> Verdict | None:
+    call = parse_api(args)
+    if call.path.endswith("graphql"):
+        if call.unreadable_query():
+            return ask("cannot read this GraphQL query")
+        if any(re.search(r"\bmutation\b", f) for f in call.fields):
+            return ask(GITLAB_CHANGE)
+        return None
+    if not call.writes():
+        return None
+    if unknown_target(call):
+        return ask("cannot tell what this API call changes")
+    return ask(GITLAB_CHANGE) if GLAB_WRITES.search(call.path) else None
+
+
+# --- az -----------------------------------------------------------------------
+
+
+def judge_az(args: list[Word]) -> Verdict | None:
+    if "--help" in args or "-h" in args:
+        return None
+    first_flag = next((i for i, a in enumerate(args) if a.startswith("-")), len(args))
+    words, flags = args[:first_flag], args[first_flag:]
+    if words[:2] == ["pipelines", "run"] or words[:3] in (
+        ["pipelines", "build", "queue"], ["pipelines", "release", "create"]
+    ):
+        return ask("starts a pipeline or release, which may deploy")
+    if words[:3] in (["repos", "ref", "delete"], ["repos", "ref", "create"]):
+        return ask("changes a branch of a remote repository")
+    if words[:3] not in (["repos", "pr", "update"], ["repos", "pr", "create"]):
+        return None
+    for position, flag in enumerate(flags):
+        name, equals, value = flag.partition("=")
+        following = flags[position + 1] if position + 1 < len(flags) else Word("")
+        given = attached(value, flag) if equals else following
+        if given.startswith("-"):
+            given = Word("")
+        # az accepts a shortened flag.
+        if len(name) >= 5 and "--status".startswith(name):
+            if given.dynamic or given.lower() == "completed":
+                return ask("completes a pull request")
+        elif len(name) >= 6 and ("--auto-complete".startswith(name)
+                                 or "--bypass-policy".startswith(name)):
+            if given.lower() != "false":
+                return ask("completes a pull request, now or automatically")
+    return None
+
+
+JUDGES = {"gh": judge_gh, "glab": judge_glab, "az": judge_az}
 
 
 # --- walking the command ------------------------------------------------------
@@ -522,14 +692,14 @@ def judge_gh_api(args: list[Word]) -> Verdict | None:
 class Shell:
     """What is known about the shell at one point of a command."""
 
-    def __init__(self, cwd: str | None, accounts: frozenset[str],
+    def __init__(self, cwd: str | None, config: Config,
                  switched: list[bool] | None = None, depth: int = 0) -> None:
-        self.cwd, self.accounts, self.depth = cwd, accounts, depth
+        self.cwd, self.config, self.depth = cwd, config, depth
         # Shared with subshells: a branch switch there moves this shell too.
         self.switched = switched if switched is not None else [False]
 
     def child(self) -> Shell:
-        return Shell(self.cwd, self.accounts, self.switched, self.depth + 1)
+        return Shell(self.cwd, self.config, self.switched, self.depth + 1)
 
     def run(self, commands: list[Command]) -> list[Verdict]:
         if self.depth > 8:
@@ -558,7 +728,7 @@ class Shell:
         env = words[:start]
         words = words[start:]
         if words and os.path.basename(words[0]) in WRAPPERS:
-            known = SHELLS | {"git", "gh", "eval"}
+            known = SHELLS | TOOLS | {"eval"}
             at = next((i for i, w in enumerate(words) if os.path.basename(w) in known), None)
             if at is None:
                 return []
@@ -584,10 +754,10 @@ class Shell:
         elif name == "git":
             hidden = any(w.startswith(("GIT_DIR=", "GIT_WORK_TREE=")) for w in env)
             return self.judge_git(args, None if hidden else self.cwd)
-        elif name == "gh":
-            if "pr" in args and "checkout" in args:
+        elif name in JUDGES:
+            if "checkout" in args and ("pr" in args or "mr" in args):
                 self.switched[0] = True
-            verdict = judge_gh(args)
+            verdict = JUDGES[name](args)
             return [verdict] if verdict else []
         return []
 
@@ -620,7 +790,7 @@ class Shell:
         if sub == "push":
             if directory is None:
                 return [ask("cannot tell which repository this push comes from")]
-            verdict = judge_push(args, Repo(directory, options), self.switched[0], self.accounts)
+            verdict = judge_push(args, Repo(directory, options), self.switched[0], self.config)
             return [verdict] if verdict else []
         alias = Repo(directory, options).config(f"alias.{sub}") if directory else None
         if alias is None:
@@ -635,12 +805,12 @@ class Shell:
         return shell.judge_git([Word(o) for o in options] + expanded + args, directory)
 
 
-def evaluate(command: str, cwd: str, accounts: frozenset[str]) -> Verdict | None:
+def evaluate(command: str, cwd: str, config: Config = Config()) -> Verdict | None:
     """The strictest verdict on any part of `command`, or None for no opinion."""
     try:
-        found = Shell(cwd, accounts).run(parse(command))
+        found = Shell(cwd, config).run(parse(command))
     except ParseError:
-        if re.search(r"\b(git|gh)\b", command):
+        if MENTIONS_TOOL.search(command):
             return ask("cannot read this command well enough to check it")
         return None
     for decision in ("deny", "ask"):
@@ -657,11 +827,11 @@ def main(stdin: TextIO, stdout: TextIO) -> int:
         if not isinstance(event, dict) or event.get("tool_name") != "Bash":
             return 0
         command = str(event["tool_input"]["command"])
-        accounts = load_accounts(Path.home() / ".claude" / "git-guard.json")
-        verdict = evaluate(command, event.get("cwd") or os.getcwd(), accounts)
+        config = load_config(Path.home() / ".claude" / "git-guard.json")
+        verdict = evaluate(command, event.get("cwd") or os.getcwd(), config)
     except Exception as error:  # a crash would silently allow the command
         verdict = None
-        if re.search(r"\b(git|gh)\b", command):
+        if MENTIONS_TOOL.search(command):
             verdict = ask(f"could not check this command ({type(error).__name__})")
     if verdict:
         json.dump({"hookSpecificOutput": {

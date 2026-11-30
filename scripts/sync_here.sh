@@ -166,7 +166,9 @@ pull_windows_alacritty() {
 # ~/.claude/CLAUDE.md or no statusLine configured is skipped, not a failure.
 pull_claude_config() {
     local claude_dir="$HOME/.claude" unit_dir="$HOME/.config/systemd/user" unit rc=0
-    [[ -f "$claude_dir/CLAUDE.md" ]] && sync_file "$claude_dir/CLAUDE.md" "$REPO_DIR/claude/CLAUDE.md"
+    if ! sync_skipped claude-md && [[ -f "$claude_dir/CLAUDE.md" ]]; then
+        sync_file "$claude_dir/CLAUDE.md" "$REPO_DIR/claude/CLAUDE.md"
+    fi
     [[ -f "$claude_dir/statusline-command.sh" ]] && sync_file "$claude_dir/statusline-command.sh" "$REPO_DIR/claude/statusline-command.sh"
     [[ -f "$claude_dir/scripts/usage_report.py" ]] && sync_file "$claude_dir/scripts/usage_report.py" "$REPO_DIR/claude/scripts/usage_report.py"
     [[ -f "$claude_dir/skills/usage-tuning/SKILL.md" ]] && sync_file "$claude_dir/skills/usage-tuning/SKILL.md" "$REPO_DIR/claude/skills/usage-tuning/SKILL.md"

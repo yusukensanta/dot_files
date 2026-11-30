@@ -11,7 +11,7 @@
 # - On native Linux/macOS, syncs Alacritty's config to the XDG path instead
 #
 # Machine-local: SYNC_SKIP (environment, or the settings file described in
-# lib/local_settings.sh) leaves things out, e.g. SYNC_SKIP="claude".
+# lib/local_settings.sh) leaves things out, e.g. SYNC_SKIP="claude-md".
 #
 # Safety:
 # - Uses rsync --delete to converge $HOME onto the repo, so it prompts for
@@ -191,6 +191,16 @@ write_herdr_skill() {
     rm -f "$tmp"
 }
 
+# warn_unless_guard_registered SETTINGS: the hook does nothing until a
+# PreToolUse entry in SETTINGS runs it.
+warn_unless_guard_registered() {
+    jq -e '[.hooks.PreToolUse[]?.hooks[]?.command // "" | contains("git_guard.py")] | any' \
+        "$1" >/dev/null 2>&1 && return 0
+    echo ""
+    echo "⚠️  git_guard is not registered in $1, so pushes and merges are not"
+    echo "   guarded. See \"Push and merge guard\" in the README."
+}
+
 # Claude Code user-scope config: CLAUDE.md, the statusline script, the
 # usage-tuning script and skill, hagent (script, command link, skill, Linux
 # units, herdr's own skill), the git guard hook, and the statusLine key of
@@ -198,7 +208,8 @@ write_herdr_skill() {
 # rest of settings.json is never touched).
 sync_claude_config() {
     local claude_dir="$HOME/.claude" unit_dir="$HOME/.config/systemd/user" unit
-    sync_file "$REPO_DIR/claude/CLAUDE.md" "$claude_dir/CLAUDE.md" "claude/CLAUDE.md"
+    sync_skipped claude-md \
+        || sync_file "$REPO_DIR/claude/CLAUDE.md" "$claude_dir/CLAUDE.md" "claude/CLAUDE.md"
     sync_file "$REPO_DIR/claude/statusline-command.sh" "$claude_dir/statusline-command.sh" "claude/statusline-command.sh"
     # Usage-tuning: report script + skill. Which sessions it scans is set per
     # machine in ~/.claude/usage-tuning.json, which is never synced.
@@ -222,7 +233,7 @@ sync_claude_config() {
     sync_file "$REPO_DIR/claude/hooks/git_guard.py" "$claude_dir/hooks/git_guard.py" "claude/hooks/git_guard.py"
     # rsync -a carries the source's mode over; pin the intended ones.
     if ! $DRY_RUN; then
-        [[ -f "$claude_dir/CLAUDE.md" ]] && chmod 644 "$claude_dir/CLAUDE.md"
+        [[ -f "$claude_dir/CLAUDE.md" ]] && ! is_sync_skipped claude-md && chmod 644 "$claude_dir/CLAUDE.md"
         [[ -f "$claude_dir/statusline-command.sh" ]] && chmod 755 "$claude_dir/statusline-command.sh"
         [[ -f "$claude_dir/scripts/usage_report.py" ]] && chmod 755 "$claude_dir/scripts/usage_report.py"
         [[ -f "$claude_dir/skills/usage-tuning/SKILL.md" ]] && chmod 644 "$claude_dir/skills/usage-tuning/SKILL.md"
@@ -234,6 +245,7 @@ sync_claude_config() {
     echo "📄 Syncing: statusLine -> $claude_dir/settings.json"
     merge_claude_statusline "$REPO_DIR/claude/statusline.json" "$claude_dir/settings.json" \
         || FAILURES=$((FAILURES + 1))
+    warn_unless_guard_registered "$claude_dir/settings.json"
 }
 
 # Windows-native Alacritty (WSL only) needs the WSL-only shell override
