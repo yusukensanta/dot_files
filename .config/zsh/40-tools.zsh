@@ -61,10 +61,11 @@ if command -v starship &> /dev/null; then
 fi
 
 # === PROMPT FALLBACK ===
-# Simple, clean prompt if starship is not available
+# Simple, clean prompt if starship is not available. Colors use zsh's own
+# %F{...}/%f escapes: $fg[...]/$reset_color would need `setopt prompt_subst`,
+# which this config does not set, and would then print literally.
 if ! command -v starship &> /dev/null; then
-    autoload -U colors && colors
-    PROMPT='%{$fg[cyan]%}%n@%m%{$reset_color%}:%{$fg[blue]%}%~%{$reset_color%}$ '
+    PROMPT='%F{cyan}%n@%m%f:%F{blue}%~%f$ '
 fi
 
 # === FZF ===
