@@ -559,6 +559,7 @@ if [[ "${1:-}" == --version ]]; then
         zsh) v="${FAKE_ZSH_VERSION:-5.9}" ;;
         fzf) v="${FAKE_FZF_VERSION:-0.67.0}" ;;
         sheldon) v="${FAKE_SHELDON_VERSION:-0.8.5}" ;;
+        gitleaks) v="${FAKE_GITLEAKS_VERSION:-8.30.1}" ;;
         *) v="1.0.0" ;;
     esac
     [[ -f "$state/$me" ]] && v="$(cat "$state/$me")"
@@ -910,7 +911,7 @@ test_shellcheck_clean() {
     local desc="shellcheck reports no warnings or errors across the repo's bash scripts"
     if ! command -v shellcheck >/dev/null 2>&1; then ok "$desc (skipped: shellcheck not installed)"; return; fi
     local root="$SCRIPTS_DIR/.." out
-    if out="$(cd "$root" && shellcheck -S warning scripts/*.sh scripts/lib/*.sh scripts/tests/*.sh claude/*.sh .config/starship/*.sh .config/starship/lib/*.sh 2>&1)"; then
+    if out="$(cd "$root" && shellcheck -S warning scripts/*.sh scripts/lib/*.sh scripts/tests/*.sh claude/*.sh .config/starship/*.sh .config/starship/lib/*.sh .config/git/hooks/* 2>&1)"; then
         ok "$desc"
     else
         fail "$desc"; echo "$out" | head -20
@@ -950,10 +951,51 @@ test_git_config_loses_to_home_gitconfig() {
 }
 
 test_git_config_synced_both_ways() {
-    local desc="git/config is synced by both scripts, and sync_here tolerates it being absent"
-    local good=true
-    grep -q '\.config/git/config' "$SCRIPTS_DIR/sync_to_host.sh" || good=false
-    grep -qF '[[ -f "$HOME/.config/git/config" ]]; then' "$SCRIPTS_DIR/sync_here.sh" || good=false
+    local desc="git config, global ignore and hooks reach \$HOME (hooks executable, other ~/.config/git files kept, SYNC_SKIP=git skips them); sync_here pulls them back and tolerates their absence"
+    local work good=true h f; work="$(mktemp -d)"
+    _sync_fake_linux "$work"
+    h="$work/home"
+    mkdir -p "$h/.config/git/hooks"
+    echo "keep me" > "$h/.config/git/attributes"
+    echo "stale" > "$h/.config/git/hooks/old-hook"
+    env PATH="$work/bin:$PATH" HOME="$h" XDG_CONFIG_HOME="$work/cfg" SYNC_SKIP= bash "$SCRIPTS_DIR/sync_to_host.sh" --yes >/dev/null 2>&1
+    for f in config ignore hooks/_lib.sh hooks/_passthrough hooks/pre-commit hooks/pre-push hooks/commit-msg; do
+        cmp -s "$SCRIPTS_DIR/../.config/git/$f" "$h/.config/git/$f" || { good=false; echo "    $f not synced"; }
+    done
+    [[ -x "$h/.config/git/hooks/pre-commit" && -x "$h/.config/git/hooks/pre-push" && -x "$h/.config/git/hooks/_passthrough" ]] || { good=false; echo "    hooks not executable"; }
+    [[ "$(readlink "$h/.config/git/hooks/commit-msg")" == _passthrough ]] || { good=false; echo "    commit-msg is not a link to _passthrough"; }
+    [[ -f "$h/.config/git/attributes" ]] || { good=false; echo "    a file outside hooks/ was deleted"; }
+    [[ ! -e "$h/.config/git/hooks/old-hook" ]] || { good=false; echo "    hooks/ not converged onto the repo's"; }
+
+    mkdir -p "$work/skip"
+    env PATH="$work/bin:$PATH" HOME="$work/skip" XDG_CONFIG_HOME="$work/cfg" SYNC_SKIP=git bash "$SCRIPTS_DIR/sync_to_host.sh" --yes >/dev/null 2>&1
+    [[ ! -e "$work/skip/.config/git" ]] || { good=false; echo "    SYNC_SKIP=git still wrote ~/.config/git"; }
+
+    # HOME -> repo on a copy: an edited hook comes back; a host with no
+    # ignore/hooks (synced before they existed) leaves the repo's in place
+    local repo="$work/repo"; mkdir -p "$repo"
+    cp -R "$SCRIPTS_DIR" "$repo/scripts"; cp -R "$SCRIPTS_DIR/../.config" "$repo/.config"
+    echo "# edited on host" >> "$h/.config/git/hooks/pre-push"
+    env PATH="$work/bin:$PATH" HOME="$h" XDG_CONFIG_HOME="$work/cfg" SYNC_SKIP=claude bash "$repo/scripts/sync_here.sh" --yes >/dev/null 2>&1
+    grep -q '# edited on host' "$repo/.config/git/hooks/pre-push" || { good=false; echo "    edited hook not pulled back"; }
+    rm -rf "$h/.config/git/ignore" "$h/.config/git/hooks"
+    env PATH="$work/bin:$PATH" HOME="$h" XDG_CONFIG_HOME="$work/cfg" SYNC_SKIP=claude bash "$repo/scripts/sync_here.sh" --yes >/dev/null 2>&1
+    [[ -f "$repo/.config/git/ignore" && -f "$repo/.config/git/hooks/pre-commit" ]] || { good=false; echo "    sync_here removed the repo's ignore/hooks when the host had none"; }
+    rm -rf "$work"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_git_config_sets_hooks_path() {
+    local desc="the shared git config points core.hooksPath at ~/.config/git/hooks, and git reads ~/.config/git/ignore as the global gitignore"
+    local work good=true got; work="$(mktemp -d)"
+    mkdir -p "$work/home/.config/git" "$work/repo"
+    cp "$SCRIPTS_DIR/../.config/git/config" "$SCRIPTS_DIR/../.config/git/ignore" "$work/home/.config/git/"
+    git -C "$work/repo" init -q
+    got="$(cd "$work/repo" && env -u XDG_CONFIG_HOME -u GIT_CONFIG_GLOBAL HOME="$work/home" GIT_CONFIG_NOSYSTEM=1 git config --path core.hooksPath)"
+    [[ "$got" == "$work/home/.config/git/hooks" ]] || { good=false; echo "    core.hooksPath = $got"; }
+    touch "$work/repo/.env"
+    (cd "$work/repo" && env -u XDG_CONFIG_HOME -u GIT_CONFIG_GLOBAL HOME="$work/home" GIT_CONFIG_NOSYSTEM=1 git check-ignore -q .env) || { good=false; echo "    global ignore not read"; }
+    rm -rf "$work"
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
@@ -1561,6 +1603,72 @@ test_install_zsh_tools_installs_delta() {
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
+test_install_zsh_tools_installs_gitleaks() {
+    local desc="install_zsh_tools.sh: installs gitleaks (the git hooks' scanner) with brew, upgrades one older than its minimum, leaves a current one alone, skippable"
+    local script="$SCRIPTS_DIR/install_zsh_tools.sh" out good=true
+    out="$(run_install_script_stubbed "$script" "brew curl cargo zsh starship sheldon delta" ONLY_STUBS=1 FAKE_OS=Darwin)"
+    [[ "$out" == *"brew install gitleaks"* && "$out" == *"exit=0"* ]] || { good=false; echo "    brew: $out"; }
+    out="$(run_install_script_stubbed "$script" "brew curl cargo zsh starship sheldon delta gitleaks" ONLY_STUBS=1 FAKE_OS=Darwin)"
+    [[ "$out" != *"gitleaks"* ]] || { good=false; echo "    already current: $out"; }
+    out="$(run_install_script_stubbed "$script" "brew curl cargo zsh starship sheldon delta gitleaks" ONLY_STUBS=1 FAKE_OS=Darwin FAKE_GITLEAKS_VERSION=8.18.2 FAKE_UPGRADE_FIXES=gitleaks)"
+    [[ "$out" == *"brew upgrade gitleaks"* && "$out" == *"exit=0"* ]] || { good=false; echo "    too old: $out"; }
+    out="$(run_install_script_stubbed "$script" "brew curl cargo zsh starship sheldon delta" ONLY_STUBS=1 FAKE_OS=Darwin ZSH_TOOLS_SKIP=gitleaks)"
+    [[ "$out" != *"gitleaks"* ]] || { good=false; echo "    skipped: $out"; }
+    # apt machine without gitleaks: not from apt (too old there), a failed
+    # release download is a warning, not a failure
+    out="$(run_install_script_stubbed "$script" "sudo apt-get curl cargo zsh starship sheldon delta" ONLY_STUBS=1)"
+    [[ "$out" != *"apt-get install -y gitleaks"* && "$out" == *"exit=0"* ]] || { good=false; echo "    apt: $out"; }
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_install_gitleaks_release_verifies_checksum() {
+    local desc="install_zsh_tools.sh: without brew, gitleaks comes from a pinned release for this OS/arch and is installed only when its sha256 matches"
+    local script="$SCRIPTS_DIR/install_zsh_tools.sh" good=true fixture out want
+    fixture="$(mktemp -d)"
+    mkdir -p "$fixture/src"
+    printf '#!/bin/sh\necho gitleaks version 8.30.1\n' > "$fixture/src/gitleaks"
+    tar -czf "$fixture/payload" -C "$fixture/src" gitleaks
+    want="$( (sha256sum "$fixture/payload" 2>/dev/null || shasum -a 256 "$fixture/payload") | cut -d' ' -f1)"
+    # $1=expected checksum, $2=uname -s, $3=uname -m; prints the output, the
+    # URL fetched, then the exit status
+    run_release() (
+        export HOME="$fixture/home"
+        # shellcheck source=/dev/null
+        source "$script"
+        set +e
+        # shellcheck disable=SC2034  # read by install_gitleaks_release
+        OS_NAME="$2"
+        local sum="$1" machine="$3"
+        gitleaks_sha256_for() { echo "$sum"; }
+        uname() { echo "$machine"; }
+        curl() {
+            local a prev=""
+            for a in "$@"; do
+                [[ "$prev" == -o ]] && cp "$fixture/payload" "$a"
+                [[ "$a" == https://* ]] && echo "url=$a"
+                prev="$a"
+            done
+        }
+        install_gitleaks_release 2>&1
+        echo "exit=$?"
+    )
+    local exe="$fixture/home/.local/bin/gitleaks"
+    out="$(run_release 0000 Linux x86_64)"
+    [[ "$out" == *"checksum"*"exit=1"* && ! -e "$exe" ]] || { good=false; echo "    mismatch must not install: $out"; }
+    out="$(run_release "$want" Linux x86_64)"
+    [[ "$out" == *"/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"*"exit=0" && -x "$exe" ]] || { good=false; echo "    match should install: $out"; }
+    out="$(run_release "$want" Darwin arm64)"
+    [[ "$out" == *"_darwin_arm64.tar.gz"*"exit=0" ]] || { good=false; echo "    darwin arm64: $out"; }
+    out="$(run_release "$want" Linux riscv64)"
+    [[ "$out" != *url=* && "$out" == *"exit=1" ]] || { good=false; echo "    unknown arch must not download: $out"; }
+    local p
+    for p in linux_x64 linux_arm64 darwin_x64 darwin_arm64; do
+        [[ "$(source "$script"; gitleaks_sha256_for "$p")" =~ ^[0-9a-f]{64}$ ]] || { good=false; echo "    no pinned sha256 for $p"; }
+    done
+    rm -rf "$fixture"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
 # _sync_fake_linux WORK: WORK/bin gets a uname that reports plain Linux, so a
 # sync run from a test is never treated as WSL and can't write to the real
 # Windows profile; WORK/home is the HOME to sync into.
@@ -1736,6 +1844,8 @@ test_install_libraries_command_sequence
 test_install_libraries_steps
 test_install_win32yank_verifies_checksum
 test_install_zsh_tools_installs_delta
+test_install_zsh_tools_installs_gitleaks
+test_install_gitleaks_release_verifies_checksum
 test_local_settings_lib
 test_sync_skip
 test_sync_clears_stale_caches
@@ -1745,6 +1855,7 @@ test_shellcheck_clean
 test_git_config_is_identity_free
 test_git_config_loses_to_home_gitconfig
 test_git_config_synced_both_ways
+test_git_config_sets_hooks_path
 test_tmux_local_include
 test_nvim_local_plugins_override
 test_claude_statusline_merge

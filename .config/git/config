@@ -10,10 +10,17 @@
 # core.pager/delta.* assume `delta` is installed (scripts/install_zsh_tools.sh
 # does that). Without it git log/diff still print, unpaged, but
 # `git add -p` fails on interactive.diffFilter.
+#
+# core.hooksPath runs the gitleaks secret scan in ~/.config/git/hooks on every
+# commit and push in every repo. Every client-side hook there (the rest via
+# _passthrough) then runs the repo's own .git/hooks/<name>. A repo that sets its own core.hooksPath (husky, for one)
+# replaces this one and is not scanned. The global gitignore is
+# ~/.config/git/ignore, which git reads without being told.
 
 [core]
   pager = delta
   editor = nvim
+  hooksPath = ~/.config/git/hooks
 
 [interactive]
   diffFilter = delta --color-only

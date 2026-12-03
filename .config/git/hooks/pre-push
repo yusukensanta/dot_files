@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Global pre-push hook (core.hooksPath in ~/.config/git/config): scans every
+# commit the push would send with gitleaks and blocks the push on any
+# finding, then runs the repository's own hooks/pre-push, if it has one,
+# with the same arguments and standard input.
+#
+# git passes the remote's name and URL as arguments, and one line per ref on
+# standard input: <local ref> <local sha> <remote ref> <remote sha>.
+# The commits scanned for a ref are
+#   - <remote sha>..<local sha> when the remote has the ref and the commit it
+#     points at is here;
+#   - otherwise (a new branch, or a remote commit not fetched) every commit
+#     reachable from <local sha> that no ref of this remote has, or the
+#     ref's whole history when the push names a URL or path instead of a
+#     configured remote (a secret already in old history then blocks such
+#     pushes until it is in .gitleaksignore).
+# Deleting a ref sends no commits, so it is not scanned.
+
+set -u
+# shellcheck disable=SC2034  # read by _lib.sh
+HOOK_NAME=pre-push
+# shellcheck source=_lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+
+remote="${1:-}"
+input="$(cat)"
+
+is_zero() { [[ "$1" =~ ^0+$ ]]; }
+
+failed=false
+checked=false
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [[ -n "${local_sha:-}" ]] || continue
+    is_zero "$local_sha" && continue
+    if ! $checked; then
+        require_gitleaks || exit 1
+        checked=true
+    fi
+    if ! is_zero "$remote_sha" && git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+        range="${remote_sha}..${local_sha}"
+    elif git config --get "remote.${remote}.url" >/dev/null 2>&1; then
+        range="${local_sha} --not --remotes=${remote}"
+    else
+        # A URL or path, not a configured remote (and possibly with spaces,
+        # which gitleaks would split): the whole history of the ref.
+        range="${local_sha}"
+    fi
+    # gitleaks splits --log-opts on whitespace and reports "no leaks" when
+    # git log rejects what it was given, so make sure git accepts the range
+    # first: one it does not would let the push through unscanned.
+    # shellcheck disable=SC2086  # split on purpose, as gitleaks does
+    if ! git rev-list --quiet $range 2>/dev/null; then
+        echo "✗ could not list the commits to scan ($range); $HOOK_NAME blocked." >&2
+        failed=true
+        continue
+    fi
+    if ! gitleaks git --log-opts="$range" --redact --no-banner --verbose; then
+        blocked "the commits for $local_ref -> $remote_ref"
+        failed=true
+    fi
+done <<< "$input"
+$failed && exit 1
+
+# The input as git gave it: one line per ref, each ending in a newline.
+if [[ -n "$input" ]]; then printf '%s\n' "$input"; fi | run_repo_hook "$@"

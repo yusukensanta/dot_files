@@ -24,7 +24,8 @@ Personal dotfiles for zsh, Neovim, tmux, Alacritty, and Starship — shared acro
 .config/zsh/local.d/ Host-specific/private zsh extensions, auto-loaded, untracked (gitignored)
 .config/sheldon/     Sheldon zsh plugin manager config
 .config/starship/    Starship prompt config (Tokyo Night preset) + AWS/GCloud session segments
-.config/git/         Shared, identity-free git settings (delta, pull.rebase, ...)
+.config/git/         Shared, identity-free git settings (delta, pull.rebase, ...), global
+                     gitignore for secret files, gitleaks pre-commit/pre-push hooks
 .tmux.conf           tmux config
 claude/              Claude Code user-scope config: CLAUDE.md, statusline, skills, hagent
 .zshrc               zsh entrypoint, sources .config/zsh/*
@@ -64,9 +65,9 @@ cd ~/dot_files
 ./scripts/sync_to_host.sh
 ```
 
-`install_zsh_tools.sh` runs first and needs only bash. It installs zsh, git and curl; delta, the pager the shared git config uses (from cargo where apt has none, as on Ubuntu 22.04 and Debian 12); the CLI tools the zsh config uses (fzf, fd, ripgrep, bat, eza, zoxide); and starship and sheldon (plus its plugins). It uses Homebrew on macOS and apt on Debian/Ubuntu, with curl/cargo installers for starship and sheldon where apt is used; those go into `~/.local/bin`, so no sudo is needed for them. Linux does not need Homebrew: one that is installed next to apt is not used, and the zsh config does not put it on `PATH` (on a distro without apt, a Homebrew already on `PATH` is used). Re-running skips anything already installed.
+`install_zsh_tools.sh` runs first and needs only bash. It installs zsh, git and curl; delta, the pager the shared git config uses (from cargo where apt has none, as on Ubuntu 22.04 and Debian 12); gitleaks, which the global git hooks need (from Homebrew, or else the pinned release checked against its sha256, into `~/.local/bin`); the CLI tools the zsh config uses (fzf, fd, ripgrep, bat, eza, zoxide); and starship and sheldon (plus its plugins). It uses Homebrew on macOS and apt on Debian/Ubuntu, with curl/cargo installers for starship and sheldon where apt is used; those go into `~/.local/bin`, so no sudo is needed for them. Linux does not need Homebrew: one that is installed next to apt is not used, and the zsh config does not put it on `PATH` (on a distro without apt, a Homebrew already on `PATH` is used). Re-running skips anything already installed.
 
-zsh, fzf and sheldon have a minimum version, set in one place: `scripts/lib/min_versions.sh` (each with the reason for it). The script upgrades an older one, first through the package manager and then, for fzf and sheldon, with the project's own installer into `~/.local/bin`, so an old distro package is not a blocker and no sudo is needed for that step. The script looks commands up in the same order as the zsh config (Homebrew, `~/.cargo/bin`, `~/.local/bin`, then the rest of `PATH`), so the version it checks is that of the binary zsh will run. An fzf below the minimum has no `fzf --zsh`; the zsh config refuses to half-use it (the fzf key bindings stay off and every new shell says to update).
+zsh, fzf, sheldon and gitleaks have a minimum version, set in one place: `scripts/lib/min_versions.sh` (each with the reason for it). The script upgrades an older one, first through the package manager and then, for fzf, sheldon and gitleaks, with the project's own installer into `~/.local/bin`, so an old distro package is not a blocker and no sudo is needed for that step. The script looks commands up in the same order as the zsh config (Homebrew, `~/.cargo/bin`, `~/.local/bin`, then the rest of `PATH`), so the version it checks is that of the binary zsh will run. An fzf below the minimum has no `fzf --zsh`; the zsh config refuses to half-use it (the fzf key bindings stay off and every new shell says to update).
 
 A step that fails (no sudo rights, a blocked download, a package this distro doesn't have) is a warning, not an abort: the remaining steps still run, the warnings are listed at the end, and the exit status is non-zero only when zsh itself is missing or a tool is still older than its minimum. The zsh config checks each tool with `command -v`, so it starts without the optional ones. Because this runs before `sync_to_host.sh`, sheldon's plugins are installed from the repo's own `plugins.toml` when the machine has none yet.
 
@@ -113,7 +114,7 @@ in an untracked local file that the sync scripts never touch.
 | tmux | `.tmux.conf` | `~/.tmux.conf.local` |
 | tool install | `scripts/install_*.sh` | `~/.config/dot_files/install.local.sh` |
 | what gets synced | `scripts/sync_*.sh` | `SYNC_SKIP` in the same file |
-| git | `.config/git/config` | `~/.gitconfig` (wins over the shared file) |
+| git | `.config/git/config`, `ignore`, `hooks/` | `~/.gitconfig` (wins over the shared file) |
 | ssh | — | `~/.ssh/config` (never tracked; see below) |
 
 **Abbreviations.** `gs` + Space (or Enter) becomes `git status` on the
@@ -133,8 +134,8 @@ DOTFILES_ABBRS=(gs 'git status -sb')   # or start over with your own
 `~/.config/nvim/lua/local/plugins/work.lua`, e.g.
 `return { { "folke/flash.nvim", enabled = false } }` (merged by plugin name).
 
-**Git identity.** `sync_to_host.sh` writes only `~/.config/git/config` and
-never touches `~/.gitconfig`. Put identity, signing, and credential helpers in
+**Git identity.** `sync_to_host.sh` writes only `~/.config/git/` (`config`,
+`ignore`, `hooks/`) and never touches `~/.gitconfig`. Put identity, signing, and credential helpers in
 `~/.gitconfig`; to split work and personal by directory:
 
 ```gitconfig
@@ -144,6 +145,26 @@ never touches `~/.gitconfig`. Put identity, signing, and credential helpers in
 [includeIf "gitdir:~/work-repos/"]
   path = ~/.gitconfig-work   # user.email, user.signingkey, ...
 ```
+
+**Secret protection.** The shared config sets `core.hooksPath` to
+`~/.config/git/hooks`, so every repo on the machine runs two hooks:
+`pre-commit` scans the staged changes with `gitleaks git --pre-commit --staged`,
+and `pre-push` scans the commits the push would send (those the remote does not
+have yet). A finding blocks the commit or push and is printed with the secret
+redacted. Both then run the repo's own `.git/hooks/<name>`, and so do the
+other client-side hooks there (`commit-msg`, `post-checkout`, ...: symlinks to
+`_passthrough`), since a global `core.hooksPath` would otherwise switch off
+every per-repo hook. A tool that installs hooks (`git lfs install`, say) now
+writes them into `~/.config/git/hooks`, which `sync_to_host.sh` replaces: put
+those in the repo's `.git/hooks` instead. Without gitleaks both hooks block;
+`install_zsh_tools.sh` installs it. A false positive goes in the repo's
+`.gitleaksignore` (or a `gitleaks:allow` comment on the line); `--no-verify`
+skips every hook once. A repo that sets its own `core.hooksPath` (husky, for
+one) replaces the global one and is not scanned, and a `core.hooksPath` in
+`~/.gitconfig` wins over the shared one.
+`~/.config/git/ignore` (git reads it without being told) keeps common secret
+files out of `git add`: `.env*` except `.env.example`, `*.pem`, `*.key`,
+`*.p12`, `id_rsa*`, `id_ed25519*`, `credentials.json`, `*.tfstate*`, `.aws/`.
 
 **ssh.** Host entries, IPs, and keys are deliberately not in this repo. Keep
 `~/.ssh/config` per machine; to keep work hosts separate, add
@@ -164,8 +185,8 @@ install_local_extras() {
 }
 ```
 
-Names for `ZSH_TOOLS_SKIP`: `zsh git curl delta fzf fd rg bat eza zoxide
-starship sheldon`. A skipped tool is not version-checked either. The file can also set
+Names for `ZSH_TOOLS_SKIP`: `zsh git curl delta gitleaks fzf fd rg bat eza
+zoxide starship sheldon`. A skipped tool is not version-checked either. The file can also set
 a different minimum for this machine, e.g. `MIN_VERSION_zsh=5.9`. A value given on the command line
 (`ZSH_TOOLS_SKIP="eza" ./scripts/install_zsh_tools.sh`) wins over the file;
 `DOTFILES_INSTALL_LOCAL=<path>` points at a different file.
