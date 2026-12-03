@@ -1,0 +1,27 @@
+# ~/.config/git/ignore — global gitignore (git's default core.excludesFile).
+#
+# Files that usually hold secrets, kept out of `git add .` in every repo.
+# It only stops untracked files from being added: a file already tracked
+# stays tracked, and `git add -f` adds one anyway. The gitleaks hooks in
+# ~/.config/git/hooks are the check on what actually gets committed.
+# A repo that needs one of these tracked can un-ignore it with a `!pattern`
+# line in its own .gitignore. The patterns are broad on purpose: `.env*`
+# also covers .envrc and .env.sample, and `id_rsa*` the .pub key.
+
+# Environment files; the example file that documents them is fine to commit.
+.env*
+!.env.example
+
+# Private keys and certificate bundles
+*.pem
+*.key
+*.p12
+id_rsa*
+id_ed25519*
+
+# Cloud and service credentials
+credentials.json
+.aws/
+
+# Terraform state (holds resource secrets in plain text), and its backups
+*.tfstate*

@@ -11,6 +11,7 @@ for WSL, native Linux and macOS. The repo is public.
 | `claude/` | The synced parts of `~/.claude`; `claude/CLAUDE.md` is the user-scope file, not this project's |
 | `claude/scripts/hagent.py` | herdr sessions and worktree cleanup (Python, standard library only) |
 | `claude/hooks/git_guard.py` | Push and merge guard hook (standard library only, must run on Python 3.9) |
+| `.config/git/hooks/` | Global pre-commit/pre-push hooks (gitleaks, then the repo's own hook), via `core.hooksPath` |
 | `scripts/` | `install_*.sh`, `sync_to_host.sh` (repo to `$HOME`), `sync_here.sh` (`$HOME` to repo) |
 | `scripts/lib/` | Shared shell code for the scripts |
 | `scripts/tests/` | Tests |
@@ -19,6 +20,7 @@ for WSL, native Linux and macOS. The repo is public.
 
 ```bash
 bash scripts/tests/test_sync_scripts.sh    # install and sync scripts, plus shellcheck
+bash scripts/tests/test_git_hooks.sh       # global gitleaks hooks and gitignore (real git + gitleaks)
 python3 -m unittest discover -s scripts/tests -p test_hagent.py
 uvx coverage run --include=claude/scripts/hagent.py -m unittest discover -s scripts/tests -p test_hagent.py && uvx coverage report --fail-under=80
 python3 -m unittest discover -s scripts/tests -p test_git_guard.py
@@ -27,7 +29,7 @@ bash scripts/tests/test_zsh_startup.sh     # zsh startup correctness and timing
 bash scripts/tests/test_nvim_config.sh     # Neovim config
 ```
 
-Shellcheck alone: `shellcheck -S warning scripts/*.sh scripts/lib/*.sh scripts/tests/*.sh claude/*.sh .config/starship/*.sh .config/starship/lib/*.sh`
+Shellcheck alone: `shellcheck -S warning scripts/*.sh scripts/lib/*.sh scripts/tests/*.sh claude/*.sh .config/starship/*.sh .config/starship/lib/*.sh .config/git/hooks/*`
 
 ## Conventions
 

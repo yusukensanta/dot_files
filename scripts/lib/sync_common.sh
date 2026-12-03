@@ -184,6 +184,14 @@ detect_win_userprofile() {
     fi
 }
 
+# === GIT CONFIG ===
+# The unit "git" is everything under ~/.config/git that the repo keeps:
+# config (identity-free settings, incl. core.hooksPath), ignore (the global
+# gitignore, secret file patterns) and hooks/ (the gitleaks pre-commit and
+# pre-push hooks, which also run each repo's own .git/hooks/<name>).
+# hooks/ is converged as a whole directory; nothing else under ~/.config/git
+# is touched. ~/.gitconfig (identity, signing, credentials) is never synced.
+
 # === CLAUDE CODE (user scope) ===
 # Only these are synced: ~/.claude/CLAUDE.md, the statusline script, the
 # usage-tuning script and skill (scripts/usage_report.py,

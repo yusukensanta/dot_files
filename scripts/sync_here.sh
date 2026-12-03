@@ -227,9 +227,12 @@ sync_skipped zshrc || sync_file "$HOME/.zshrc" "$REPO_DIR/.zshrc"
 sync_skipped tmux || sync_file "$HOME/.tmux.conf" "$REPO_DIR/.tmux.conf"
 is_sync_skipped starship || sync_file "$HOME/.config/starship.toml" "$REPO_DIR/.config/starship.toml"
 # Optional: absent until sync_to_host.sh has run once (or on a host that keeps
-# all git config in ~/.gitconfig), which is not a failure.
-if ! sync_skipped git && [[ -f "$HOME/.config/git/config" ]]; then
-    sync_file "$HOME/.config/git/config" "$REPO_DIR/.config/git/config"
+# all git config in ~/.gitconfig), which is not a failure. Each part on its
+# own, so a host without the hooks never empties the repo's copy.
+if ! sync_skipped git; then
+    [[ -f "$HOME/.config/git/config" ]] && sync_file "$HOME/.config/git/config" "$REPO_DIR/.config/git/config"
+    [[ -f "$HOME/.config/git/ignore" ]] && sync_file "$HOME/.config/git/ignore" "$REPO_DIR/.config/git/ignore"
+    [[ -d "$HOME/.config/git/hooks" ]] && sync_file "$HOME/.config/git/hooks" "$REPO_DIR/.config/git/hooks"
 fi
 sync_skipped claude || pull_claude_config
 

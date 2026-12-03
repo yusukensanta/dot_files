@@ -7,9 +7,11 @@
 #     eza, zoxide
 #   - the prompt/plugin tooling: starship, sheldon (+ its plugins)
 #   - delta, the pager .config/git/config sets for git
+#   - gitleaks, which the global git hooks (.config/git/hooks) run on every
+#     commit and push; without it those hooks block both
 # Safe to re-run: anything already on PATH is skipped.
 #
-# zsh, fzf and sheldon have a minimum version (scripts/lib/min_versions.sh,
+# zsh, fzf, sheldon and gitleaks have a minimum version (scripts/lib/min_versions.sh,
 # the one place to change them). An older one is upgraded: through the
 # package manager first, then from the project's own installer into
 # ~/.local/bin, which needs no sudo.
@@ -25,8 +27,8 @@
 #   - set ZSH_TOOLS_SKIP="starship eza"       tools this machine must not install
 #   - define install_local_extras() { ... }   runs last, for machine-only extras
 # ZSH_TOOLS_SKIP given in the environment wins over the file. Names are the
-# ones this script prints: zsh git curl delta fzf fd rg bat eza zoxide
-# starship sheldon.
+# ones this script prints: zsh git curl delta gitleaks fzf fd rg bat eza
+# zoxide starship sheldon.
 
 set -euo pipefail
 
@@ -171,6 +173,64 @@ install_git_pager() {
     fi
 }
 
+# gitleaks is what the global pre-commit/pre-push hooks run; they refuse to
+# commit or push without it. Homebrew where that is the package manager;
+# elsewhere the pinned release binary, checked against its sha256, goes into
+# ~/.local/bin (no sudo; apt's package can predate the `git` subcommand the
+# hooks use). To bump it, change the version and all four checksums (from
+# the release's gitleaks_<version>_checksums.txt).
+GITLEAKS_VERSION=8.30.1
+gitleaks_sha256_for() {
+    case "$1" in
+        linux_x64) echo 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
+        linux_arm64) echo e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
+        darwin_x64) echo dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 ;;
+        darwin_arm64) echo b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
+    esac
+}
+
+sha256_of() {
+    if have sha256sum; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
+
+install_gitleaks_release() {
+    local os arch platform want got work status=0
+    case "$OS_NAME" in
+        Linux) os=linux ;;
+        Darwin) os=darwin ;;
+        *) echo "   no gitleaks release for $OS_NAME" >&2; return 1 ;;
+    esac
+    case "$(uname -m)" in
+        x86_64|amd64) arch=x64 ;;
+        aarch64|arm64) arch=arm64 ;;
+        *) echo "   no gitleaks release for $(uname -m)" >&2; return 1 ;;
+    esac
+    platform="${os}_${arch}"
+    want="$(gitleaks_sha256_for "$platform")"
+    work="$(mktemp -d)"
+    if ! curl -fsSL -o "$work/gitleaks.tar.gz" \
+        "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${platform}.tar.gz"; then
+        rm -rf "$work"
+        return 1
+    fi
+    got="$(sha256_of "$work/gitleaks.tar.gz")"
+    if [[ "$got" != "$want" ]]; then
+        echo "   gitleaks checksum mismatch (expected $want, got $got); not installed" >&2
+        status=1
+    elif tar -xzf "$work/gitleaks.tar.gz" -C "$work" gitleaks; then
+        mkdir -p "$HOME/.local/bin"
+        mv -f "$work/gitleaks" "$HOME/.local/bin/gitleaks" && chmod 755 "$HOME/.local/bin/gitleaks" || status=1
+    else
+        status=1
+    fi
+    rm -rf "$work"
+    return "$status"
+}
+
+install_secret_scanner() {
+    install_tool gitleaks "gitleaks (secret scanner for the git hooks)" "release" install_gitleaks_release
+}
+
 install_runtime_tools() {
     install_pkg fzf fzf fzf
     install_pkg fd fd fd-find
@@ -277,6 +337,13 @@ upgrade_tool() {
                 hash -r
             fi
             meets_min sheldon || install_sheldon_via_cargo_or_curl
+            ;;
+        gitleaks)
+            if uses_brew; then
+                brew upgrade gitleaks || brew install gitleaks || true
+                hash -r
+            fi
+            meets_min gitleaks || install_gitleaks_release
             ;;
     esac
 }
@@ -394,6 +461,7 @@ main() {
     load_local_settings ZSH_TOOLS_SKIP
     install_base_packages
     install_git_pager
+    install_secret_scanner
     install_runtime_tools
     install_tool starship "starship prompt" curl install_starship_via_curl
     setup_starship_config
@@ -404,4 +472,7 @@ main() {
     print_summary
 }
 
-main "$@"
+# Only run main() when executed directly, not when sourced for tests.
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

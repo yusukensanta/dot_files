@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Global pre-commit hook (core.hooksPath in ~/.config/git/config): scans the
+# staged changes with gitleaks and blocks the commit on any finding, then
+# runs the repository's own hooks/pre-commit, if it has one.
+
+set -u
+# shellcheck disable=SC2034  # read by _lib.sh
+HOOK_NAME=pre-commit
+# shellcheck source=_lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+
+require_gitleaks || exit 1
+if ! gitleaks git --pre-commit --staged --redact --no-banner --verbose; then
+    blocked "the staged changes"
+    exit 1
+fi
+run_repo_hook "$@"

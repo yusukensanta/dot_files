@@ -86,6 +86,7 @@ jobs:
           fzf --version
           sheldon --version
           starship --version
+          gitleaks version
 
       # Needed by the test only (it types into a real pty), not by the shell.
       - name: Install python3 for the pty check

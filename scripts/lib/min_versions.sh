@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# min_versions.sh — the oldest tool versions this repo's zsh config works with.
+# min_versions.sh — the oldest tool versions this repo's zsh config and git
+# hooks work with.
 # Source it; do not execute it. This is the only place these numbers live:
 # install_zsh_tools.sh enforces them (it upgrades an older tool, and fails
 # if it can't), and the tests read them from here. To raise or lower a
@@ -20,8 +21,12 @@ MIN_VERSION_sheldon=0.7.4
 # ones may well work; none has been tried.
 MIN_VERSION_zsh=5.8.1
 
+# The global git hooks (.config/git/hooks) run `gitleaks git`, a subcommand
+# added in 8.19.0; older releases only have `protect`/`detect`.
+MIN_VERSION_gitleaks=8.19.0
+
 # Tools that have a minimum, in the order they are checked.
-MIN_VERSION_TOOLS=(zsh fzf sheldon)
+MIN_VERSION_TOOLS=(zsh fzf sheldon gitleaks)
 
 # min_version_for TOOL: prints TOOL's minimum version, or nothing if it has none.
 min_version_for() {

@@ -39,6 +39,17 @@ jobs:
       - name: Run the script tests
         run: bash scripts/tests/test_sync_scripts.sh
 
+      # .config/git/hooks and .config/git/ignore with real git and gitleaks,
+      # in temp repos under a temp HOME. gitleaks comes from the installer's
+      # own pinned, checksum-verified release download; REQUIRE_GITLEAKS
+      # turns a missing one into a failure instead of a skip.
+      - name: Run the git hooks tests
+        run: |
+          bash -c 'source scripts/install_zsh_tools.sh && install_gitleaks_release'
+          export PATH="$HOME/.local/bin:$PATH"
+          gitleaks version
+          REQUIRE_GITLEAKS=1 bash scripts/tests/test_git_hooks.sh
+
       # claude/scripts/hagent.py: temp git repos, stubbed gh/herdr/claude and a
       # fake /proc, so nothing outside the temp directories is touched.
       - name: Run the hagent tests

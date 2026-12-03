@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# The other client-side hooks in this directory are symlinks to this file.
+# A global core.hooksPath makes git ignore every per-repo hook, not just the
+# two that scan for secrets; this runs the repository's own hooks/<name>
+# (Gerrit's commit-msg, git-lfs's post-checkout, ...) with the same
+# arguments and standard input, and exits with its status.
+
+set -u
+# shellcheck disable=SC2034  # read by _lib.sh
+HOOK_NAME="$(basename "$0")"
+# shellcheck source=_lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+
+run_repo_hook "$@"
