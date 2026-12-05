@@ -834,6 +834,33 @@ test_install_libraries_command_sequence() {
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
+test_install_libraries_macos_extras() {
+    local desc="install_libraries.sh: the macos step installs GNU tools, Alacritty and its font on macOS only, skips an existing Alacritty, is skippable, and finds or installs Homebrew itself"
+    local script="$SCRIPTS_DIR/install_libraries.sh" out good=true
+    local stubs="sudo apt-get apt-add-repository apt-cache curl unzip git fish mise cargo pip nvim gpg dpkg lsb_release tee uname brew"
+    out="$(run_install_script_stubbed "$script" "$stubs" FAKE_OS=Darwin)"
+    [[ "$out" == *"brew install coreutils gnu-sed grep findutils"* && "$out" == *"brew install --cask alacritty"* \
+        && "$out" == *"brew install --cask font-moralerspace-hw"* && "$out" == *"exit=0"* ]] || { good=false; echo "    darwin: $out"; }
+    out="$(run_install_script_stubbed "$script" "$stubs alacritty" FAKE_OS=Darwin)"
+    [[ "$out" != *"--cask alacritty"* && "$out" == *"--cask font-moralerspace-hw"* ]] || { good=false; echo "    existing alacritty: $out"; }
+    out="$(run_install_script_stubbed "$script" "$stubs" FAKE_OS=Darwin LIBRARIES_SKIP=macos)"
+    [[ "$out" != *"gnu-sed"* && "$out" != *"--cask"* ]] || { good=false; echo "    skip: $out"; }
+    # Homebrew itself: found at a known prefix when it is not on PATH (no
+    # installer run), installed with the official installer when it is nowhere
+    local fake; fake="$(mktemp -d)"; mkdir -p "$fake/bin"
+    printf '#!/bin/sh\n[ "$1" = shellenv ] && echo "export PATH=\\"%s/bin:\\$PATH\\"" || echo "brew $*" >> "$LOG"\n' "$fake" > "$fake/bin/brew"
+    chmod +x "$fake/bin/brew"
+    out="$(run_install_script_stubbed "$script" "${stubs/ brew/}" FAKE_OS=Darwin HOMEBREW_PREFIXES="$fake")"
+    [[ "$out" != *"Homebrew/install"* && "$out" == *"brew install coreutils gnu-sed grep findutils"* && "$out" == *"brew install --cask"* && "$out" == *"exit=0"* ]] \
+        || { good=false; echo "    brew off PATH: $out"; }
+    out="$(run_install_script_stubbed "$script" "${stubs/ brew/}" FAKE_OS=Darwin HOMEBREW_PREFIXES="$fake/none")"
+    [[ "$out" == *"Homebrew/install/HEAD/install.sh"* && "$out" == *"exit=1"* ]] || { good=false; echo "    no brew: $out"; }
+    rm -rf "$fake"
+    out="$(run_install_script_stubbed "$script" "$stubs" FAKE_OS=Linux)"
+    [[ "$out" != *"gnu-sed"* && "$out" != *"--cask"* && "$out" == *"exit=0"* ]] || { good=false; echo "    linux: $out"; }
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
 test_install_win32yank_verifies_checksum() {
     local desc="install_libraries.sh: win32yank comes from a pinned release and is installed only when its sha256 matches"
     local script="$SCRIPTS_DIR/install_libraries.sh" good=true fixture out want
@@ -1845,6 +1872,7 @@ test_install_zsh_tools_path_order_matches_zsh
 test_install_zsh_tools_linux_uses_apt_not_brew
 test_install_libraries_command_sequence
 test_install_libraries_steps
+test_install_libraries_macos_extras
 test_install_win32yank_verifies_checksum
 test_install_zsh_tools_installs_delta
 test_install_zsh_tools_installs_gitleaks
