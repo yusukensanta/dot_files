@@ -29,7 +29,9 @@ have() { command -v "$1" &>/dev/null; }
 LIBRARIES_STEPS="packages fish mise tpm docker cargo neovim"
 # coursier: nvim-metals installs and updates Metals (the Scala language
 # server) with it.
-DEFAULT_MISE_RUNTIMES="go java node python ruby rust terraform sbt coursier poetry"
+# yq is the Go one (mikefarah) from mise: Debian/Ubuntu's apt `yq` is the
+# unrelated Python jq wrapper, so apt must not provide it.
+DEFAULT_MISE_RUNTIMES="go java node python ruby rust terraform sbt coursier poetry yq"
 # win32yank is a Windows executable fetched outside any package manager, so
 # the release is pinned and its archive checked. To bump it, change both.
 WIN32YANK_VERSION=v0.1.1
@@ -41,7 +43,7 @@ install_packages_darwin() {
   if ! have brew; then
     /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
   fi
-  brew install curl unzip git zsh fzf fd bat ripgrep tmux jq sqlite3 eza zoxide neovim
+  brew install curl unzip git zsh fzf fd bat ripgrep tmux jq sqlite3 eza zoxide btop neovim
 }
 
 # Debian/Ubuntu install fd and bat under collision-avoiding names
@@ -104,6 +106,10 @@ install_packages_linux() {
     xclip \
     neovim \
     software-properties-common
+
+  # Its own call: btop is missing from Debian 11 and Ubuntu 20.04, and one
+  # unknown package would fail the whole install above.
+  sudo apt-get install -y btop || echo "warning: btop is not available from apt here; skipped" >&2
 
   link_renamed_debian_binaries
   install_win32yank
@@ -271,9 +277,9 @@ install_docker() {
 # and upstream asks for --locked, so it is the one crate installed with a
 # flag; the third array holds each crate's extra `cargo install` flags.
 install_cargo_tools() {
-  local tool_crates=(fselect git-delta eza zoxide cargo-nextest)
-  local tool_bins=(fselect delta eza zoxide cargo-nextest)
-  local tool_flags=("" "" "" "" "--locked")
+  local tool_crates=(fselect git-delta eza zoxide cargo-nextest hyperfine tokei)
+  local tool_bins=(fselect delta eza zoxide cargo-nextest hyperfine tokei)
+  local tool_flags=("" "" "" "" "--locked" "" "")
   local i
   for i in "${!tool_crates[@]}"; do
     # shellcheck disable=SC2086 # flags are intentionally word-split (empty = none)

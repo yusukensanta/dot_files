@@ -113,6 +113,10 @@ if os.getenv("PROBE_KEYMAPS") == "1" then
     { "x", "<Space>hs" }, { "x", "<Space>cf" }, { "x", "<Space>ca" },
     { "x", "S" }, { "x", "gs" }, { "x", "gS" },
     { "n", "<Space><Tab>" },
+    { "n", "<Space>Cc" }, { "n", "<Space>CC" }, { "n", "<Space>Ca" }, { "v", "<Space>Cs" },
+    { "n", "<Space>sr" }, { "x", "<Space>sr" }, { "n", "<Space>sw" },
+    { "n", "<Space>ss" }, { "n", "<Space>sS" }, { "n", "<Space>sz" },
+    { "n", "<Space>ao" }, { "n", "<Space>sn" }, { "n", "<Space>sb" }, { "n", "<Space>uu" },
   }
   out.maps = {}
   for _, k in ipairs(keys) do

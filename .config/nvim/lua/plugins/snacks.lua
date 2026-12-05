@@ -7,6 +7,7 @@
 -- the same job. Default filter() already excludes any buftype ~= "" (help,
 -- oil, Trouble, aerial, Mason, Lazy, notify float, etc all use non-"" buftype),
 -- matching ibl's old filetype exclude list without needing one here.
+-- scratch: persistent per-project scratch buffers; zen: distraction-free window.
 -- All other snack components explicitly disabled — existing plugins cover their roles.
 return {
   {
@@ -16,6 +17,8 @@ return {
     opts = {
       bigfile = { enabled = true, size = 1.5 * 1024 * 1024 },
       notifier = { enabled = true, timeout = 3000 },
+      scratch = { enabled = true },
+      zen = { enabled = true },
       indent = {
         enabled = true,
         indent = { char = "│" },
@@ -25,6 +28,9 @@ return {
     keys = {
       { "<leader>sn", function() Snacks.notifier.show_history() end, desc = "Snacks: notification history" },
       { "<leader>sd", function() Snacks.notifier.hide() end,         desc = "Snacks: dismiss notifications" },
+      { "<leader>ss", function() Snacks.scratch() end,               desc = "Snacks: toggle scratch buffer" },
+      { "<leader>sS", function() Snacks.scratch.select() end,        desc = "Snacks: select scratch buffer" },
+      { "<leader>sz", function() Snacks.zen() end,                   desc = "Snacks: zen mode" },
     },
   },
 }

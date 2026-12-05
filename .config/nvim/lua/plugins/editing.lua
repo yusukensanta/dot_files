@@ -14,7 +14,7 @@ return {
           javascript = { "string", "template_string" },
           java = false, -- Don't check treesitter on java
         },
-        disable_filetype = { "fzf", "spectre_panel" },
+        disable_filetype = { "fzf", "grug-far" },
         disable_in_macro = true,        -- Disable when recording or executing a macro
         disable_in_visualblock = false, -- Disable when selecting via visual block mode
         fast_wrap = {

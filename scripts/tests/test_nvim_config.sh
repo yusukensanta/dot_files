@@ -247,6 +247,11 @@ expect "Visual mode: S is flash's, nvim-surround is on gs and gS" "$out" \
     '.maps["x S"] == "Flash: treesitter select" and .maps["x gs"] == "Surround selection" and .maps["x gS"] == "Surround selection, on new lines"'
 expect "<Space><Tab> opens a new tab page" "$out" \
     '.maps["n <Space><Tab>"] == "Keymaps - New tab page" and .tabs_opened == 1'
+expect "claudecode.nvim: <Space>C is its own prefix (Aerial keeps <Space>a)" "$out" \
+    '.maps["n <Space>Cc"] == "Claude: toggle terminal" and .maps["n <Space>CC"] == "Claude: continue last session" and .maps["n <Space>Ca"] == "Claude: accept diff" and .maps["v <Space>Cs"] == "Claude: send selection" and .maps["n <Space>ao"] == "Aerial: toggle outline"'
+expect "grug-far on <Space>sr/sw, snacks scratch/zen on ss/sS/sz, none of the older <Space>s keys displaced" "$out" \
+    '.maps["n <Space>sr"] == "Search and replace (project)" and .maps["x <Space>sr"] == "Search and replace: selection" and .maps["n <Space>sw"] == "Search and replace: word under cursor" and .maps["n <Space>ss"] == "Snacks: toggle scratch buffer" and .maps["n <Space>sS"] == "Snacks: select scratch buffer" and .maps["n <Space>sz"] == "Snacks: zen mode" and .maps["n <Space>sn"] == "Snacks: notification history" and .maps["n <Space>sb"] != ""'
+expect "Undotree stays on <Space>uu" "$out" '.maps["n <Space>uu"] == "Undotree - Toggle undo history"'
 printf 'import os\n\nprint(os.sep)\nprint(os.name)\n' > "$s/py/refs.py"
 out="$(PROBE_REFJUMP=1,7 probe "$s/py" refs.py "basedpyright,ruff")"
 expect "]u from os on line 1 lands on line 3, [u comes back to line 1" "$out" \

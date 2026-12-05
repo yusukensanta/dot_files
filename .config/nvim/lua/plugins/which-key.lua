@@ -15,6 +15,7 @@ return {
         -- of its own (that would fire only after 'timeoutlen').
         { "<leader>b",  group = "Buffer" },
         { "<leader>c",  group = "Code" },
+        { "<leader>C",  group = "Claude Code" },
         { "<leader>d",  group = "DAP" },
         { "<leader>g",  group = "Git" },
         { "<leader>gb", group = "Git Branch / Blame" },
@@ -31,7 +32,7 @@ return {
         { "<leader>w",  group = "LSP Workspace" },
         { "<leader>x",  group = "Trouble" },
         { "<leader>a",  group = "Aerial" },
-        { "<leader>s",  group = "Snacks / Dropbar" },
+        { "<leader>s",  group = "Snacks / Dropbar / Search" },
       })
     end,
   }
