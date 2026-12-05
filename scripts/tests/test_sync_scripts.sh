@@ -1559,6 +1559,9 @@ test_install_libraries_steps() {
     out="$(run_install_script_stubbed "$script" "$stubs" ONLY_STUBS=1)"
     [[ "$out" == *"sudo apt-get install -y docker-ce"* && "$out" == *"sudo apt-get install -y fish"* \
         && "$out" == *"mise use --global go@latest"* && "$out" == *"mise use --global poetry@latest"* && "$out" == *"exit=0"* ]] || { good=false; echo "    full run: $out"; }
+    # dev tools: Go yq from mise (never apt's Python yq), btop from apt, hyperfine/tokei from cargo
+    [[ "$out" == *"mise use --global yq@latest"* && "$out" == *"sudo apt-get install -y btop"* && "$out" == *"cargo install hyperfine"* && "$out" == *"cargo install tokei"* ]] || { good=false; echo "    dev tools: $out"; }
+    ! grep -qE '^sudo apt-get install .*\byq\b' <<< "$out" || { good=false; echo "    yq must not come from apt"; }
     # with rust: coursier for Metals, pins from rust-toolchain.toml, the toolchain's rust-analyzer
     [[ "$out" == *"mise use --global coursier@latest"* && "$out" == *"mise settings add idiomatic_version_file_enable_tools rust"* \
         && "$out" == *"mise exec -- rustup component add rust-analyzer rust-src"* ]] || { good=false; echo "    rust/scala tooling: $out"; }
