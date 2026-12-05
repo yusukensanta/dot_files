@@ -177,7 +177,7 @@ Docker Desktop, whose license terms cover use at a company; `mise` installs
 language runtimes globally. To leave steps out or pick the runtimes:
 
 ```bash
-LIBRARIES_SKIP="docker"                 # steps: packages fish mise tpm docker cargo neovim
+LIBRARIES_SKIP="docker"                 # steps: packages macos fish mise tpm docker cargo neovim
 LIBRARIES_MISE_RUNTIMES="node python"   # default: go java node python ruby rust terraform sbt poetry
 ```
 

@@ -9,7 +9,7 @@
 # machine-local settings file (scripts/lib/local_settings.sh):
 #   LIBRARIES_SKIP="docker fish"            steps not to run
 #   LIBRARIES_MISE_RUNTIMES="node python"   what mise installs (empty: none)
-# Step names: packages fish mise tpm docker cargo neovim. A value given in
+# Step names: packages macos fish mise tpm docker cargo neovim. A value given in
 # the environment wins over the file; an unknown step name stops the run
 # before anything is installed.
 #
@@ -26,7 +26,7 @@ source "$SCRIPT_DIR/lib/local_settings.sh"
 
 have() { command -v "$1" &>/dev/null; }
 
-LIBRARIES_STEPS="packages fish mise tpm docker cargo neovim"
+LIBRARIES_STEPS="packages macos fish mise tpm docker cargo neovim"
 # coursier: nvim-metals installs and updates Metals (the Scala language
 # server) with it.
 DEFAULT_MISE_RUNTIMES="go java node python ruby rust terraform sbt coursier poetry"
@@ -114,6 +114,25 @@ install_system_packages() {
     Darwin) install_packages_darwin ;;
     Linux) install_packages_linux ;;
   esac
+}
+
+# === MACOS ===
+
+# macOS-only extras (the WSL-only counterpart is win32yank above); a no-op
+# elsewhere. GNU coreutils, sed, grep and findutils come g-prefixed (gsed,
+# ggrep, ...): nothing here puts their unprefixed "gnubin" dirs on PATH, so
+# macOS's own tools keep winning in scripts, and the GNU ones are there on
+# demand. Alacritty and the font it is configured with (alacritty/alacritty.toml:
+# "Moralerspace Neon HW", from the -hw cask) are casks; an Alacritty that was
+# dragged into /Applications by hand is left alone.
+install_macos_extras() {
+  [[ "$OS" == Darwin ]] || return 0
+  have brew || { echo "error: Homebrew is needed for the macOS extras" >&2; return 1; }
+  brew install coreutils gnu-sed grep findutils
+  if ! have alacritty && [[ ! -d /Applications/Alacritty.app ]]; then
+    brew install --cask alacritty
+  fi
+  brew install --cask font-moralerspace-hw
 }
 
 # === FISH ===
@@ -340,6 +359,7 @@ main() {
   check_names LIBRARIES_SKIP "${LIBRARIES_SKIP:-}" "$LIBRARIES_STEPS" || exit 1
 
   run_step packages install_system_packages
+  run_step macos install_macos_extras
   run_step fish install_fisher_and_plugins
   run_step mise install_mise_and_runtimes
   use_mise_tools
