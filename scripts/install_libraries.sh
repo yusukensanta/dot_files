@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Install the rest of the toolchain, after install_zsh_tools.sh: base
-# packages (tmux, neovim, ...), fish + fisher, mise with several language
+# packages (tmux, neovim, ...), mise with several language
 # runtimes, tpm, Docker, a few cargo tools, and Neovim's plugins. Uses
 # Homebrew on macOS and apt (with sudo) on Debian/Ubuntu.
 #
 # Each step can be left out on one machine, e.g. a work machine where Docker
 # or globally installed language runtimes are not wanted, from the untracked
 # machine-local settings file (scripts/lib/local_settings.sh):
-#   LIBRARIES_SKIP="docker fish"            steps not to run
+#   LIBRARIES_SKIP="docker mise"            steps not to run
 #   LIBRARIES_MISE_RUNTIMES="node python"   what mise installs (empty: none)
-# Step names: packages macos fish mise tpm docker cargo neovim. A value given in
+# Step names: packages macos mise tpm docker cargo neovim. A value given in
 # the environment wins over the file; an unknown step name stops the run
 # before anything is installed.
 #
@@ -26,7 +26,7 @@ source "$SCRIPT_DIR/lib/local_settings.sh"
 
 have() { command -v "$1" &>/dev/null; }
 
-LIBRARIES_STEPS="packages macos fish mise tpm docker cargo neovim"
+LIBRARIES_STEPS="packages macos mise tpm docker cargo neovim"
 # coursier: nvim-metals installs and updates Metals (the Scala language
 # server) with it.
 # yq is the Go one (mikefarah) from mise: Debian/Ubuntu's apt `yq` is the
@@ -169,44 +169,6 @@ install_macos_extras() {
   brew install --cask font-moralerspace-hw
 }
 
-# === FISH ===
-
-install_fish() {
-  case "$OS" in
-    Darwin) brew install fish ;;
-    Linux)
-      # Debian ships fish in its own repos (10+); Ubuntu needs the upstream
-      # PPA for a current version. `. /etc/os-release` is the portable way
-      # to tell them apart (both report `Linux` from `uname -s`).
-      # shellcheck disable=SC1091
-      . /etc/os-release
-      if [[ "${ID:-}" == "ubuntu" ]]; then
-        sudo apt-add-repository -y ppa:fish-shell/release-4
-        sudo apt-get update
-      fi
-      sudo apt-get install -y fish
-      ;;
-  esac
-}
-
-# Fisher only understands fish syntax, so it must run inside `fish -c`,
-# not this bash script's own shell. Guarded so re-running is a no-op.
-install_fisher_and_plugins() {
-  install_fish
-  if ! fish -c 'type -q fisher' &>/dev/null; then
-    fish -c 'curl -fsSL https://raw.githubusercontent.com/jorgebucaran/fisher/main/functions/fisher.fish | source && fisher install jorgebucaran/fisher'
-  fi
-
-  local fish_plugins=(
-    "jethrokuan/z"
-    "jethrokuan/fzf"
-  )
-  local plugin
-  for plugin in "${fish_plugins[@]}"; do
-    fish -c "fisher list | grep -qx '$plugin' || fisher install $plugin"
-  done
-}
-
 # === MISE ===
 
 # mise replaces asdf: single Rust binary, no shim-per-invocation
@@ -222,10 +184,6 @@ install_mise_and_runtimes() {
 
   # A fresh install puts mise in ~/.local/bin.
   export PATH="$HOME/.local/bin:$PATH"
-
-  mkdir -p ~/.config/fish
-  grep -qxF 'mise activate fish | source' ~/.config/fish/config.fish 2>/dev/null \
-    || echo 'mise activate fish | source' >> ~/.config/fish/config.fish
 
   # Unset: the default list. Set but empty: no runtimes at all.
   local runtime runtimes="${LIBRARIES_MISE_RUNTIMES-$DEFAULT_MISE_RUNTIMES}"
@@ -397,7 +355,6 @@ main() {
   use_homebrew
   run_step macos install_macos_extras
   use_homebrew
-  run_step fish install_fisher_and_plugins
   run_step mise install_mise_and_runtimes
   use_mise_tools
   run_step tpm install_tpm
