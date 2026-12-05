@@ -73,7 +73,7 @@ A step that fails (no sudo rights, a blocked download, a package this distro doe
 
 Per-machine choices for the install and sync scripts go in one untracked file, `~/.config/dot_files/install.local.sh` (see [Using this on a work machine](https://github.com/yusukensanta/dot_files#using-this-on-a-work-machine)).
 
-`install_libraries.sh` supports Ubuntu/Debian (apt) and macOS (Homebrew), installing the rest in steps: `packages` (tmux, neovim, ...), `fish` (+ fisher), `mise` (with several language runtimes; with Rust it also makes mise follow a project's `rust-toolchain.toml` and adds rust-analyzer + rust-src to the toolchain, see [Neovim: languages](https://github.com/yusukensanta/dot_files#neovim-languages)), `tpm`, `docker`, `cargo` (a few Rust tools) and `neovim` (its plugins). A step that fails does not stop the others; the failed steps are listed at the end and the exit status is non-zero.
+`install_libraries.sh` supports Ubuntu/Debian (apt) and macOS (Homebrew), installing the rest in steps: `packages` (tmux, neovim, ...), `mise` (with several language runtimes; with Rust it also makes mise follow a project's `rust-toolchain.toml` and adds rust-analyzer + rust-src to the toolchain, see [Neovim: languages](https://github.com/yusukensanta/dot_files#neovim-languages)), `tpm`, `docker`, `cargo` (a few Rust tools) and `neovim` (its plugins). A step that fails does not stop the others; the failed steps are listed at the end and the exit status is non-zero.
 
 ## zsh startup time
 
@@ -198,7 +198,7 @@ Docker Desktop, whose license terms cover use at a company; `mise` installs
 language runtimes globally. To leave steps out or pick the runtimes:
 
 ```bash
-LIBRARIES_SKIP="docker"                 # steps: packages macos fish mise tpm docker cargo neovim
+LIBRARIES_SKIP="docker"                 # steps: packages macos mise tpm docker cargo neovim
 LIBRARIES_MISE_RUNTIMES="node python"   # default: go java node python ruby rust terraform sbt coursier poetry yq
 ```
 

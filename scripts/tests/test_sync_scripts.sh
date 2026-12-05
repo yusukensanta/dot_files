@@ -576,7 +576,6 @@ fi
 case "$me" in
     uname) case "${1:-}" in -r) echo "${FAKE_REL:-6.1.0}" ;; *) echo "${FAKE_OS:-Linux}" ;; esac; exit 0 ;;
     brew) [[ "${1:-}" == "--prefix" ]] && { echo "$FAKE_PREFIX"; exit 0; } ;;
-    fish) if [[ "$*" == *"type -q fisher"* ]]; then echo "fish $*" >> "$LOG"; exit 1; fi ;;
     sudo) if [[ -n "${FAKE_SUDO_DENIED:-}" ]]; then echo "sudo $*" >> "$LOG"; exit 1; fi ;;
     git) [[ "${1:-}" == clone ]] && mkdir -p "${@: -1}" ;;
 esac
@@ -823,12 +822,12 @@ test_install_zsh_tools_enforces_min_versions() {
 
 test_install_libraries_command_sequence() {
     local desc="install_libraries.sh: macOS uses brew, Linux uses apt; unsupported OS exits non-zero before installing anything"
-    local stubs="sudo apt-get apt-add-repository apt-cache curl unzip git fish mise cargo pip nvim gpg dpkg lsb_release tee uname brew"
+    local stubs="sudo apt-get apt-add-repository apt-cache curl unzip git mise cargo pip nvim gpg dpkg lsb_release tee uname brew"
     local out good=true
     out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "$stubs" FAKE_OS=Darwin)"
     [[ "$out" == *"brew install curl unzip git zsh"* && "$out" != *"apt-get"* && "$out" == *"mise use --global go@latest"* && "$out" == *"exit=0"* ]] || good=false
     out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "$stubs" FAKE_OS=Linux FAKE_REL=6.1.0-generic)"
-    [[ "$out" == *"sudo apt-get install -y fish"* && "$out" == *"mise use --global poetry@latest"* && "$out" == *"pip install pynvim"* && "$out" == *"exit=0"* ]] || good=false
+    [[ "$out" == *"mise use --global poetry@latest"* && "$out" == *"pip install pynvim"* && "$out" == *"exit=0"* ]] || good=false
     out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "$stubs" FAKE_OS=FreeBSD)"
     [[ "$out" == "exit=1" ]] || good=false
     if $good; then ok "$desc"; else fail "$desc"; fi
@@ -837,7 +836,7 @@ test_install_libraries_command_sequence() {
 test_install_libraries_macos_extras() {
     local desc="install_libraries.sh: the macos step installs GNU tools, Alacritty and its font on macOS only, skips an existing Alacritty, is skippable, and finds or installs Homebrew itself"
     local script="$SCRIPTS_DIR/install_libraries.sh" out good=true
-    local stubs="sudo apt-get apt-add-repository apt-cache curl unzip git fish mise cargo pip nvim gpg dpkg lsb_release tee uname brew"
+    local stubs="sudo apt-get apt-add-repository apt-cache curl unzip git mise cargo pip nvim gpg dpkg lsb_release tee uname brew"
     out="$(run_install_script_stubbed "$script" "$stubs" FAKE_OS=Darwin)"
     [[ "$out" == *"brew install coreutils gnu-sed grep findutils"* && "$out" == *"brew install --cask alacritty"* \
         && "$out" == *"brew install --cask font-moralerspace-hw"* && "$out" == *"exit=0"* ]] || { good=false; echo "    darwin: $out"; }
@@ -1581,10 +1580,10 @@ test_local_settings_lib() {
 test_install_libraries_steps() {
     local desc="install_libraries.sh: LIBRARIES_SKIP leaves steps out (env or install.local.sh); an unknown step name installs nothing; a failed step stops at its failing command, later steps still run, exit 1; LIBRARIES_MISE_RUNTIMES picks the runtimes"
     local script="$SCRIPTS_DIR/install_libraries.sh" out good=true
-    local stubs="sudo apt-get apt-add-repository apt-cache curl unzip git fish mise cargo pip nvim gpg dpkg lsb_release uname"
+    local stubs="sudo apt-get apt-add-repository apt-cache curl unzip git mise cargo pip nvim gpg dpkg lsb_release uname"
     # everything: docker's apt repo is set up, runtimes are the default list
     out="$(run_install_script_stubbed "$script" "$stubs" ONLY_STUBS=1)"
-    [[ "$out" == *"sudo apt-get install -y docker-ce"* && "$out" == *"sudo apt-get install -y fish"* \
+    [[ "$out" == *"sudo apt-get install -y docker-ce"* \
         && "$out" == *"mise use --global go@latest"* && "$out" == *"mise use --global poetry@latest"* && "$out" == *"exit=0"* ]] || { good=false; echo "    full run: $out"; }
     # dev tools: Go yq from mise (never apt's Python yq), btop from apt, hyperfine/tokei from cargo
     [[ "$out" == *"mise use --global yq@latest"* && "$out" == *"sudo apt-get install -y btop"* && "$out" == *"cargo install hyperfine"* && "$out" == *"cargo install tokei"* ]] || { good=false; echo "    dev tools: $out"; }
@@ -1593,8 +1592,8 @@ test_install_libraries_steps() {
     [[ "$out" == *"mise use --global coursier@latest"* && "$out" == *"mise settings add idiomatic_version_file_enable_tools rust"* \
         && "$out" == *"mise exec -- rustup component add rust-analyzer rust-src"* ]] || { good=false; echo "    rust/scala tooling: $out"; }
     # skipped from the environment
-    out="$(run_install_script_stubbed "$script" "$stubs" ONLY_STUBS=1 LIBRARIES_SKIP="docker fish")"
-    [[ "$out" != *"docker"* && "$out" != *"fish"* && "$out" == *"pip install pynvim"* && "$out" == *"exit=0"* ]] || { good=false; echo "    env skip: $out"; }
+    out="$(run_install_script_stubbed "$script" "$stubs" ONLY_STUBS=1 LIBRARIES_SKIP="docker mise")"
+    [[ "$out" != *"docker"* && "$out" != *"mise use"* && "$out" == *"pip install pynvim"* && "$out" == *"exit=0"* ]] || { good=false; echo "    env skip: $out"; }
     # skipped from the machine-local file, with a shorter runtime list
     local cfg; cfg="$(mktemp -d)"; mkdir -p "$cfg/dot_files"
     printf 'LIBRARIES_SKIP="docker"\nLIBRARIES_MISE_RUNTIMES="node python"\n' > "$cfg/dot_files/install.local.sh"
