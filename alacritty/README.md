@@ -4,4 +4,4 @@
 
 # Prerequisites
 - [Alacritty](https://github.com/alacritty/alacritty)
-- [Fira Code](https://github.com/tonsky/FiraCode)
+- [Moralerspace](https://github.com/yuru7/moralerspace) (the config uses `Moralerspace Neon HW`)

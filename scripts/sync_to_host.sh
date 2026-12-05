@@ -440,8 +440,14 @@ fi
 sync_skipped tmux || sync_file "$REPO_DIR/.tmux.conf" "$HOME/.tmux.conf" ".tmux.conf"
 # starship.toml belongs to the same `starship` name as .config/starship above.
 is_sync_skipped starship || sync_file "$REPO_DIR/.config/starship.toml" "$HOME/.config/starship.toml" "starship.toml"
-# Identity-free shared git settings; ~/.gitconfig (identity, signing) is never touched.
-sync_skipped git || sync_file "$REPO_DIR/.config/git/config" "$HOME/.config/git/config" "git/config"
+# Identity-free shared git settings, the global gitignore, and the gitleaks
+# hooks core.hooksPath points at (see GIT CONFIG in lib/sync_common.sh);
+# ~/.gitconfig (identity, signing) is never touched.
+if ! sync_skipped git; then
+    sync_file "$REPO_DIR/.config/git/config" "$HOME/.config/git/config" "git/config"
+    sync_file "$REPO_DIR/.config/git/ignore" "$HOME/.config/git/ignore" "git/ignore"
+    sync_directory "$REPO_DIR/.config/git/hooks" "$HOME/.config/git/hooks" "git/hooks"
+fi
 sync_skipped claude || sync_claude_config
 
 if $IS_WSL; then

@@ -29,7 +29,9 @@ have() { command -v "$1" &>/dev/null; }
 LIBRARIES_STEPS="packages macos fish mise tpm docker cargo neovim"
 # coursier: nvim-metals installs and updates Metals (the Scala language
 # server) with it.
-DEFAULT_MISE_RUNTIMES="go java node python ruby rust terraform sbt coursier poetry"
+# yq is the Go one (mikefarah) from mise: Debian/Ubuntu's apt `yq` is the
+# unrelated Python jq wrapper, so apt must not provide it.
+DEFAULT_MISE_RUNTIMES="go java node python ruby rust terraform sbt coursier poetry yq"
 # win32yank is a Windows executable fetched outside any package manager, so
 # the release is pinned and its archive checked. To bump it, change both.
 WIN32YANK_VERSION=v0.1.1
@@ -37,11 +39,39 @@ WIN32YANK_SHA256=247c9a05b94387a884b49d3db13f806b1677dfc38020f955f719be6902260cd
 
 # === SYSTEM PACKAGES ===
 
+# Homebrew lives in /opt/homebrew (Apple silicon) or /usr/local (Intel) and
+# is on PATH only once its shellenv has been evaluated. Every step runs in a
+# subshell, so a brew installed by one step is not on PATH for the next
+# unless main() calls use_homebrew in between. HOMEBREW_PREFIXES overrides the
+# list (the tests point it at a fake prefix).
+load_homebrew_env() {
+  have brew && return 0
+  local prefix
+  for prefix in ${HOMEBREW_PREFIXES-/opt/homebrew /usr/local}; do
+    if [[ -x "$prefix/bin/brew" ]]; then
+      eval "$("$prefix/bin/brew" shellenv)"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Installs Homebrew with its official installer when it is not there yet
+# (that asks for sudo and installs Xcode's command line tools itself).
+install_homebrew() {
+  load_homebrew_env && return 0
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  load_homebrew_env
+}
+
+use_homebrew() {
+  [[ "$OS" == Darwin ]] || return 0
+  load_homebrew_env || true
+}
+
 install_packages_darwin() {
-  if ! have brew; then
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-  fi
-  brew install curl unzip git zsh fzf fd bat ripgrep tmux jq sqlite3 eza zoxide neovim
+  install_homebrew
+  brew install curl unzip git zsh fzf fd bat ripgrep tmux jq sqlite3 eza zoxide btop neovim
 }
 
 # Debian/Ubuntu install fd and bat under collision-avoiding names
@@ -105,6 +135,10 @@ install_packages_linux() {
     neovim \
     software-properties-common
 
+  # Its own call: btop is missing from Debian 11 and Ubuntu 20.04, and one
+  # unknown package would fail the whole install above.
+  sudo apt-get install -y btop || echo "warning: btop is not available from apt here; skipped" >&2
+
   link_renamed_debian_binaries
   install_win32yank
 }
@@ -127,7 +161,7 @@ install_system_packages() {
 # dragged into /Applications by hand is left alone.
 install_macos_extras() {
   [[ "$OS" == Darwin ]] || return 0
-  have brew || { echo "error: Homebrew is needed for the macOS extras" >&2; return 1; }
+  install_homebrew
   brew install coreutils gnu-sed grep findutils
   if ! have alacritty && [[ ! -d /Applications/Alacritty.app ]]; then
     brew install --cask alacritty
@@ -290,9 +324,9 @@ install_docker() {
 # and upstream asks for --locked, so it is the one crate installed with a
 # flag; the third array holds each crate's extra `cargo install` flags.
 install_cargo_tools() {
-  local tool_crates=(fselect git-delta eza zoxide cargo-nextest)
-  local tool_bins=(fselect delta eza zoxide cargo-nextest)
-  local tool_flags=("" "" "" "" "--locked")
+  local tool_crates=(fselect git-delta eza zoxide cargo-nextest hyperfine tokei)
+  local tool_bins=(fselect delta eza zoxide cargo-nextest hyperfine tokei)
+  local tool_flags=("" "" "" "" "--locked" "" "")
   local i
   for i in "${!tool_crates[@]}"; do
     # shellcheck disable=SC2086 # flags are intentionally word-split (empty = none)
@@ -358,8 +392,11 @@ main() {
   load_local_settings LIBRARIES_SKIP LIBRARIES_MISE_RUNTIMES
   check_names LIBRARIES_SKIP "${LIBRARIES_SKIP:-}" "$LIBRARIES_STEPS" || exit 1
 
+  use_homebrew
   run_step packages install_system_packages
+  use_homebrew
   run_step macos install_macos_extras
+  use_homebrew
   run_step fish install_fisher_and_plugins
   run_step mise install_mise_and_runtimes
   use_mise_tools

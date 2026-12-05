@@ -462,6 +462,35 @@ Requires `gh` CLI authenticated. Uses fzf-lua as picker.
 |-----|------|--------|
 | `<space>sn` | n | Show notification history |
 | `<space>sd` | n | Dismiss all notifications |
+| `<space>ss` | n | Toggle scratch buffer (per project) |
+| `<space>sS` | n | Select a scratch buffer |
+| `<space>sz` | n | Zen mode |
+
+---
+
+## Search and replace (grug-far)
+
+| Key | Mode | Action |
+|-----|------|--------|
+| `<space>sr` | n | Open project-wide search and replace |
+| `<space>sr` | x | Same, search prefilled with the selection |
+| `<space>sw` | n | Same, search prefilled with the word under the cursor |
+
+---
+
+## Claude Code (claudecode.nvim)
+
+| Key | Mode | Action |
+|-----|------|--------|
+| `<space>Cc` | n | Toggle the Claude Code terminal |
+| `<space>Cf` | n | Focus the terminal |
+| `<space>Cr` | n | Resume a session |
+| `<space>CC` | n | Continue the last session |
+| `<space>Cm` | n | Select model |
+| `<space>Cb` | n | Add the current buffer as context |
+| `<space>Cs` | v | Send the selection to Claude |
+| `<space>Ca` | n | Accept Claude's diff |
+| `<space>Cd` | n | Deny Claude's diff |
 
 ---
 

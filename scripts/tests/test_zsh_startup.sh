@@ -253,6 +253,21 @@ else
 fi
 echo
 
+echo "--- fallback prompt (no starship on PATH) renders without literal \$ variables ---"
+# Only /usr/bin and /bin on PATH, so starship (Homebrew, ~/.local/bin, cargo)
+# is not found and 40-tools.zsh sets its own PROMPT. `zsh -f` keeps the rest
+# of the config (and its PATH additions) out, so prompt_subst stays at its
+# default, off, as it is in the real shell.
+# shellcheck disable=SC2016  # expanded by zsh
+fallback_prompt="$(PATH=/usr/bin:/bin zsh -fc 'source "$1"; print -rP -- "$PROMPT"' _ "$XDG_CONFIG_HOME/zsh/40-tools.zsh" 2>/dev/null | tail -1)"
+expected_prompt_text="$(id -un)@$(hostname -s)"
+if [[ "$fallback_prompt" == *"$expected_prompt_text"* && "$fallback_prompt" != *'$fg'* && "$fallback_prompt" != *'$reset_color'* ]]; then
+    pass "fallback prompt shows ${expected_prompt_text}..."
+else
+    fail "fallback prompt rendered as: $(printf '%q' "$fallback_prompt")"
+fi
+echo
+
 echo "--- interactive session: abbreviations typed for real, starship, fzf (real pty) ---"
 if python3 "$REPO_ROOT/scripts/tests/zsh_pty_check.py" "$WORKDIR/pty-results"; then
     :
