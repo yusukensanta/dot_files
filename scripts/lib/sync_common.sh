@@ -38,10 +38,41 @@ source "$(dirname "${BASH_SOURCE[0]}")/local_settings.sh"
 # under "CLAUDE CODE" below, "claude-md" only that one file:
 SYNC_UNITS="nvim zsh sheldon starship zshrc zshenv tmux git claude claude-md alacritty"
 
-# Reads SYNC_SKIP; an unknown name stops the run before anything is copied.
+# Reads SYNC_SKIP and ALACRITTY_FONT; an unknown name stops the run before
+# anything is copied.
 load_sync_settings() {
-    load_local_settings SYNC_SKIP
+    load_local_settings SYNC_SKIP ALACRITTY_FONT
     check_names SYNC_SKIP "${SYNC_SKIP:-}" "$SYNC_UNITS" || exit 1
+    check_alacritty_font || exit 1
+}
+
+# === ALACRITTY FONT ===
+# alacritty.toml imports font.toml from its own directory; sync_to_host.sh
+# writes that file from one preset in alacritty/fonts/. ALACRITTY_FONT, from
+# the environment or the machine-local settings file, names the preset; it
+# defaults to firacode on macOS and moralerspace everywhere else (WSL's
+# Windows-native Alacritty included). font.toml is never pulled back into
+# the repo: change the preset file instead.
+ALACRITTY_FONTS="moralerspace firacode"
+
+# alacritty_font_name: prints the preset name this machine uses.
+alacritty_font_name() {
+    if [[ -n "${ALACRITTY_FONT:-}" ]]; then
+        echo "$ALACRITTY_FONT"
+    elif [[ "$OS" == Darwin ]]; then
+        echo firacode
+    else
+        echo moralerspace
+    fi
+}
+
+# check_alacritty_font: fails, naming the culprit, when ALACRITTY_FONT is not
+# one preset (a typo would otherwise leave Alacritty on its built-in font).
+check_alacritty_font() {
+    local name; name="$(alacritty_font_name)"
+    [[ "$name" != *" "* ]] && in_list "$name" "$ALACRITTY_FONTS" && return 0
+    echo "❌ ALACRITTY_FONT=\"$name\" is not one of: $ALACRITTY_FONTS" >&2
+    return 1
 }
 
 # is_sync_skipped NAME: true when NAME is in SYNC_SKIP.

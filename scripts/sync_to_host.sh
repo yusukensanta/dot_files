@@ -294,6 +294,16 @@ sync_windows_alacritty() {
     rm -f "$rendered_frag"
 }
 
+# sync_alacritty_font DIR [RSYNC_OPT...]: writes DIR/font.toml, the file
+# alacritty.toml imports, from this machine's preset (see ALACRITTY FONT in
+# lib/sync_common.sh).
+sync_alacritty_font() {
+    local dir="$1" name
+    shift
+    name="$(alacritty_font_name)"
+    sync_file "$REPO_DIR/alacritty/fonts/$name.toml" "$dir/font.toml" "alacritty font.toml ($name)" ${@+"$@"}
+}
+
 # === CACHES BUILT FROM WHAT WAS REPLACED ===
 # rsync -a keeps the repo's mtimes, so a replaced file can be *older* than a
 # cache that was built from the file it replaced, and the mtime checks that
@@ -459,7 +469,11 @@ if $IS_WSL; then
     if $sync_win_alacritty || $sync_win_nvim; then
         WIN_USERPROFILE="$(detect_win_userprofile)"
         if [[ -n "$WIN_USERPROFILE" && -d "$WIN_USERPROFILE" ]]; then
-            $sync_win_alacritty && sync_windows_alacritty "$WIN_USERPROFILE"
+            if $sync_win_alacritty; then
+                sync_windows_alacritty "$WIN_USERPROFILE"
+                sync_alacritty_font "$WIN_USERPROFILE/AppData/Roaming/alacritty" \
+                    --no-perms --no-owner --no-group --no-times
+            fi
             if $sync_win_nvim; then
                 sync_directory "$REPO_DIR/.config/nvim" \
                     "$WIN_USERPROFILE/AppData/Local/nvim" \
@@ -476,7 +490,10 @@ else
     # Native Linux/macOS: Alacritty reads its config from the XDG path, and
     # (unlike WSL) needs no shell override — it already runs directly as
     # a native binary under the user's normal login shell.
-    sync_skipped alacritty || sync_file "$REPO_DIR/alacritty/alacritty.toml" "$HOME/.config/alacritty/alacritty.toml" "alacritty.toml"
+    if ! sync_skipped alacritty; then
+        sync_file "$REPO_DIR/alacritty/alacritty.toml" "$HOME/.config/alacritty/alacritty.toml" "alacritty.toml"
+        sync_alacritty_font "$HOME/.config/alacritty"
+    fi
 fi
 
 clear_stale_caches

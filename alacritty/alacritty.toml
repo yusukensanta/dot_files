@@ -1,10 +1,7 @@
-[font]
-size = 11
-
-[font.normal]
-family = "Moralerspace Neon HW"
-style = "Regular"
-
-[font.offset]
-x = 2
-y = 1
+# The font lives in font.toml, next to this file: sync_to_host.sh writes it
+# from one of the presets in alacritty/fonts/ (see alacritty/README.md for
+# how the preset is chosen and how to switch). Keep [font] out of this file:
+# Alacritty loads the importing file last, so a font set here would always
+# beat the preset.
+[general]
+import = ["font.toml"]

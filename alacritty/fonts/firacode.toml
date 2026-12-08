@@ -1,0 +1,8 @@
+# Default on macOS. Nerd Font icons built in; Alacritty does not render
+# ligatures, and Japanese text falls back to a system font (Hiragino).
+[font]
+size = 14
+
+[font.normal]
+family = "FiraCode Nerd Font"
+style = "Regular"

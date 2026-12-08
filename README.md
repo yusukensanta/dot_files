@@ -30,7 +30,7 @@ Personal dotfiles for zsh, Neovim, tmux, Alacritty, and Starship — shared acro
 claude/              Claude Code user-scope config: CLAUDE.md, statusline, skills, hagent
 .zshrc               zsh entrypoint, sources .config/zsh/*
 .zshenv              Block merged into ~/.zshenv (skips Ubuntu's system compinit, stamps the startup timer)
-alacritty/           Alacritty terminal config (synced to the Windows-native path under WSL, ~/.config/alacritty elsewhere)
+alacritty/           Alacritty terminal config and font presets (synced to the Windows-native path under WSL, ~/.config/alacritty elsewhere)
 scripts/             Install and sync helper scripts
 ```
 
@@ -73,7 +73,7 @@ A step that fails (no sudo rights, a blocked download, a package this distro doe
 
 Per-machine choices for the install and sync scripts go in one untracked file, `~/.config/dot_files/install.local.sh` (see [Using this on a work machine](https://github.com/yusukensanta/dot_files#using-this-on-a-work-machine)).
 
-`install_libraries.sh` supports Ubuntu/Debian (apt) and macOS (Homebrew), installing the rest in steps: `packages` (tmux, neovim, ...), `mise` (with several language runtimes; with Rust it also makes mise follow a project's `rust-toolchain.toml` and adds rust-analyzer + rust-src to the toolchain, see [Neovim: languages](https://github.com/yusukensanta/dot_files#neovim-languages)), `tpm`, `docker`, `cargo` (a few Rust tools) and `neovim` (its plugins). A step that fails does not stop the others; the failed steps are listed at the end and the exit status is non-zero.
+`install_libraries.sh` supports Ubuntu/Debian (apt) and macOS (Homebrew), installing the rest in steps: `packages` (tmux, neovim, ...), `macos` (GNU tools and Alacritty, macOS only), `fonts` (the fonts of the Alacritty presets, only those missing and only where Alacritty runs, see [alacritty/README.md](alacritty/README.md)), `mise` (with several language runtimes; with Rust it also makes mise follow a project's `rust-toolchain.toml` and adds rust-analyzer + rust-src to the toolchain, see [Neovim: languages](https://github.com/yusukensanta/dot_files#neovim-languages)), `tpm`, `docker`, `cargo` (a few Rust tools) and `neovim` (its plugins). A step that fails does not stop the others; the failed steps are listed at the end and the exit status is non-zero.
 
 ## zsh startup time
 
@@ -198,7 +198,7 @@ Docker Desktop, whose license terms cover use at a company; `mise` installs
 language runtimes globally. To leave steps out or pick the runtimes:
 
 ```bash
-LIBRARIES_SKIP="docker"                 # steps: packages macos mise tpm docker cargo neovim
+LIBRARIES_SKIP="docker"                 # steps: packages macos fonts mise tpm docker cargo neovim
 LIBRARIES_MISE_RUNTIMES="node python"   # default: go java node python ruby rust terraform sbt coursier poetry yq
 ```
 
@@ -208,6 +208,7 @@ LIBRARIES_MISE_RUNTIMES="node python"   # default: go java node python ruby rust
 
 ```bash
 SYNC_SKIP="claude-md"   # names: nvim zsh sheldon starship zshrc zshenv tmux git claude claude-md alacritty
+ALACRITTY_FONT="moralerspace"   # Alacritty font preset: moralerspace or firacode (default: firacode on macOS, moralerspace elsewhere)
 ```
 
 `claude-md` leaves out only `~/.claude/CLAUDE.md`, so the guard hook and the

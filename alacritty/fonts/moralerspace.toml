@@ -1,0 +1,12 @@
+# Default everywhere but macOS. Half-width Latin, so one Japanese character
+# is exactly two columns wide.
+[font]
+size = 11
+
+[font.normal]
+family = "Moralerspace Neon HW"
+style = "Regular"
+
+[font.offset]
+x = 2
+y = 1

@@ -236,7 +236,8 @@ if ! sync_skipped git; then
 fi
 sync_skipped claude || pull_claude_config
 
-# Sync alacritty
+# Sync alacritty. Only alacritty.toml: font.toml next to it is a copy of a
+# preset in alacritty/fonts/ that sync_to_host.sh writes, so edit the preset.
 if sync_skipped alacritty; then
     :
 elif $IS_WSL; then
