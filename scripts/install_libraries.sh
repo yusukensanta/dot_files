@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install the rest of the toolchain, after install_zsh_tools.sh: base
 # packages (tmux, neovim, ...), mise with several language
-# runtimes, tpm, Docker, a few cargo tools, and Neovim's plugins. Uses
+# runtimes, the fonts of the Alacritty presets, tpm, Docker, a few cargo
+# tools, and Neovim's plugins. Uses
 # Homebrew on macOS and apt (with sudo) on Debian/Ubuntu.
 #
 # Each step can be left out on one machine, e.g. a work machine where Docker
@@ -9,7 +10,7 @@
 # machine-local settings file (scripts/lib/local_settings.sh):
 #   LIBRARIES_SKIP="docker mise"            steps not to run
 #   LIBRARIES_MISE_RUNTIMES="node python"   what mise installs (empty: none)
-# Step names: packages macos mise tpm docker cargo neovim. A value given in
+# Step names: packages macos fonts mise tpm docker cargo neovim. A value given in
 # the environment wins over the file; an unknown step name stops the run
 # before anything is installed.
 #
@@ -26,7 +27,7 @@ source "$SCRIPT_DIR/lib/local_settings.sh"
 
 have() { command -v "$1" &>/dev/null; }
 
-LIBRARIES_STEPS="packages macos mise tpm docker cargo neovim"
+LIBRARIES_STEPS="packages macos fonts mise tpm docker cargo neovim"
 # coursier: nvim-metals installs and updates Metals (the Scala language
 # server) with it.
 # yq is the Go one (mikefarah) from mise: Debian/Ubuntu's apt `yq` is the
@@ -36,6 +37,12 @@ DEFAULT_MISE_RUNTIMES="go java node python ruby rust terraform sbt coursier poet
 # the release is pinned and its archive checked. To bump it, change both.
 WIN32YANK_VERSION=v0.1.1
 WIN32YANK_SHA256=247c9a05b94387a884b49d3db13f806b1677dfc38020f955f719be6902260cd6
+# The font archives outside Homebrew are pinned the same way (the versions
+# match Homebrew's font-fira-code-nerd-font and font-moralerspace-hw casks).
+FIRACODE_URL=https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/FiraCode.tar.xz
+FIRACODE_SHA256=68e3bd6164864b8b514605bc34e3a87ac401c8c48682fcce6478c70263340207
+MORALERSPACE_URL=https://github.com/yuru7/moralerspace/releases/download/v2.0.0/MoralerspaceHW_v2.0.0.zip
+MORALERSPACE_SHA256=500a7774297c829265ebd472b6d8c1159cfb3e9daa4ca0570170af541b991b7d
 
 # === SYSTEM PACKAGES ===
 
@@ -156,9 +163,8 @@ install_system_packages() {
 # elsewhere. GNU coreutils, sed, grep and findutils come g-prefixed (gsed,
 # ggrep, ...): nothing here puts their unprefixed "gnubin" dirs on PATH, so
 # macOS's own tools keep winning in scripts, and the GNU ones are there on
-# demand. Alacritty and the font it is configured with (alacritty/alacritty.toml:
-# "Moralerspace Neon HW", from the -hw cask) are casks; an Alacritty that was
-# dragged into /Applications by hand is left alone.
+# demand. Alacritty is a cask; one that was dragged into /Applications by
+# hand is left alone. Its fonts are the fonts step's.
 install_macos_extras() {
   [[ "$OS" == Darwin ]] || return 0
   install_homebrew
@@ -166,7 +172,128 @@ install_macos_extras() {
   if ! have alacritty && [[ ! -d /Applications/Alacritty.app ]]; then
     brew install --cask alacritty
   fi
-  brew install --cask font-moralerspace-hw
+}
+
+# === FONTS ===
+
+# The fonts of both Alacritty presets (alacritty/fonts/), so ALACRITTY_FONT
+# can name either, installed for the current user wherever Alacritty runs:
+# macOS (the macos step installs it), native Linux with alacritty on PATH,
+# and WSL with the Windows alacritty.exe on PATH (Alacritty is a Windows
+# program there, so the fonts go to Windows). A font already installed, from
+# here or by hand, is left alone; only a missing one is downloaded.
+# FONTS_DIRS (colon-separated, the first the one installed into) overrides
+# where fonts are looked for, which the tests use.
+#
+# font_files PRESET: the font files of that preset, the first the Regular.
+font_files() {
+  case "$1" in
+    firacode) echo "FiraCodeNerdFont-Regular.ttf FiraCodeNerdFont-Bold.ttf FiraCodeNerdFont-Light.ttf FiraCodeNerdFont-Medium.ttf FiraCodeNerdFont-Retina.ttf FiraCodeNerdFont-SemiBold.ttf" ;;
+    moralerspace) echo "MoralerspaceNeonHW-Regular.ttf MoralerspaceNeonHW-Bold.ttf MoralerspaceNeonHW-Italic.ttf MoralerspaceNeonHW-BoldItalic.ttf" ;;
+  esac
+}
+
+# font_dirs: where installed fonts are looked for, one per line (a Windows
+# profile path may have spaces), the first the one this script installs into.
+font_dirs() {
+  if [[ -n "${FONTS_DIRS:-}" ]]; then
+    tr ':' '\n' <<< "$FONTS_DIRS"
+  elif [[ "$OS" == Darwin ]]; then
+    printf '%s\n' "$HOME/Library/Fonts" /Library/Fonts
+  elif $IS_WSL; then
+    local profile windir
+    profile="$(wslpath "$(cmd.exe /C 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r\n')")"
+    windir="$(wslpath "$(cmd.exe /C 'echo %WINDIR%' 2>/dev/null | tr -d '\r\n')")"
+    printf '%s\n' "$profile/AppData/Local/Microsoft/Windows/Fonts" "$windir/Fonts"
+  else
+    printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/fonts" /usr/share/fonts /usr/local/share/fonts
+  fi
+}
+
+# font_installed FILE: true when FILE is in one of font_dirs (recursively:
+# Linux font dirs have subdirectories).
+font_installed() {
+  local dir
+  while IFS= read -r dir; do
+    [[ -d "$dir" ]] && [[ -n "$(find "$dir" -name "$1" -print -quit 2>/dev/null)" ]] && return 0
+  done < <(font_dirs)
+  return 1
+}
+
+# install_font_archive PRESET URL SHA256 DEST: downloads the pinned archive,
+# checks it, and puts the preset's font files into DEST.
+install_font_archive() {
+  local preset="$1" url="$2" want="$3" dest="$4" work archive got file
+  local -a members=()
+  work="$(mktemp -d)"
+  archive="$work/${url##*/}"
+  if ! curl -fsSL -o "$archive" "$url"; then
+    echo "error: could not download $url" >&2
+    rm -rf "$work"; return 1
+  fi
+  got="$(sha256sum "$archive" | cut -d' ' -f1)"
+  if [[ "$got" != "$want" ]]; then
+    echo "error: $preset font checksum mismatch (expected $want, got $got); not installed" >&2
+    rm -rf "$work"; return 1
+  fi
+  mkdir -p "$work/x" "$dest"
+  # Only the preset's files: the Moralerspace zip holds five families.
+  for file in $(font_files "$preset"); do members+=("*$file"); done
+  case "$archive" in
+    *.tar.xz) tar -xJf "$archive" -C "$work/x" --wildcards "${members[@]}" ;;
+    *.zip) unzip -q -o "$archive" "${members[@]}" -d "$work/x" ;;
+  esac
+  for file in $(font_files "$preset"); do
+    got="$(find "$work/x" -name "$file" -print -quit)"
+    if [[ -z "$got" ]]; then
+      echo "error: $file not in $url" >&2
+      rm -rf "$work"; return 1
+    fi
+    cp "$got" "$dest/$file"
+    $IS_WSL && register_windows_font "$dest/$file"
+  done
+  rm -rf "$work"
+}
+
+# register_windows_font FILE: a font copied into the per-user font folder
+# is only loaded by Windows once it has its value under HKCU.
+register_windows_font() {
+  reg.exe add 'HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts' \
+    /v "$(basename "$1" .ttf) (TrueType)" /t REG_SZ /d "$(wslpath -w "$1")" /f >/dev/null
+}
+
+install_fonts() {
+  case "$OS" in
+    Darwin) ;;
+    *) if $IS_WSL; then have alacritty.exe || return 0; else have alacritty || return 0; fi ;;
+  esac
+  local preset url sha cask dest
+  dest="$(font_dirs | head -n 1)"
+  if [[ -z "$dest" || "$dest" == /AppData/* ]]; then
+    echo "error: could not find the font folder (under WSL: needs cmd.exe/wslpath interop)" >&2
+    return 1
+  fi
+  for preset in firacode moralerspace; do
+    if font_installed "$(font_files "$preset" | cut -d' ' -f1)"; then
+      echo "   $preset font already installed"
+      continue
+    fi
+    case "$preset" in
+      firacode) url="$FIRACODE_URL" sha="$FIRACODE_SHA256" cask=font-fira-code-nerd-font ;;
+      moralerspace) url="$MORALERSPACE_URL" sha="$MORALERSPACE_SHA256" cask=font-moralerspace-hw ;;
+    esac
+    if [[ "$OS" == Darwin ]]; then
+      brew install --cask "$cask"
+    else
+      install_font_archive "$preset" "$url" "$sha" "$dest"
+    fi
+  done
+  if [[ "$OS" == Linux ]] && ! $IS_WSL && have fc-cache; then fc-cache -f "$dest"; fi
+  if $IS_WSL; then
+    echo "   restart Alacritty to pick up a newly installed font; if it still shows another font, sign out of Windows and back in"
+  else
+    echo "   restart Alacritty to pick up a newly installed font"
+  fi
 }
 
 # === MISE ===
@@ -354,6 +481,8 @@ main() {
   run_step packages install_system_packages
   use_homebrew
   run_step macos install_macos_extras
+  use_homebrew
+  run_step fonts install_fonts
   use_homebrew
   run_step mise install_mise_and_runtimes
   use_mise_tools

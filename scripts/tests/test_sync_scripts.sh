@@ -834,16 +834,16 @@ test_install_libraries_command_sequence() {
 }
 
 test_install_libraries_macos_extras() {
-    local desc="install_libraries.sh: the macos step installs GNU tools, Alacritty and its font on macOS only, skips an existing Alacritty, is skippable, and finds or installs Homebrew itself"
+    local desc="install_libraries.sh: the macos step installs GNU tools and Alacritty on macOS only, skips an existing Alacritty, is skippable, and finds or installs Homebrew itself"
     local script="$SCRIPTS_DIR/install_libraries.sh" out good=true
     local stubs="sudo apt-get apt-add-repository apt-cache curl unzip git mise cargo pip nvim gpg dpkg lsb_release tee uname brew"
     out="$(run_install_script_stubbed "$script" "$stubs" FAKE_OS=Darwin)"
     [[ "$out" == *"brew install coreutils gnu-sed grep findutils"* && "$out" == *"brew install --cask alacritty"* \
-        && "$out" == *"brew install --cask font-moralerspace-hw"* && "$out" == *"exit=0"* ]] || { good=false; echo "    darwin: $out"; }
+        && "$out" == *"exit=0"* ]] || { good=false; echo "    darwin: $out"; }
     out="$(run_install_script_stubbed "$script" "$stubs alacritty" FAKE_OS=Darwin)"
-    [[ "$out" != *"--cask alacritty"* && "$out" == *"--cask font-moralerspace-hw"* ]] || { good=false; echo "    existing alacritty: $out"; }
+    [[ "$out" != *"--cask alacritty"* && "$out" == *"exit=0"* ]] || { good=false; echo "    existing alacritty: $out"; }
     out="$(run_install_script_stubbed "$script" "$stubs" FAKE_OS=Darwin LIBRARIES_SKIP=macos)"
-    [[ "$out" != *"gnu-sed"* && "$out" != *"--cask"* ]] || { good=false; echo "    skip: $out"; }
+    [[ "$out" != *"gnu-sed"* && "$out" != *"--cask alacritty"* ]] || { good=false; echo "    skip: $out"; }
     # Homebrew itself: found at a known prefix when it is not on PATH (no
     # installer run), installed with the official installer when it is nowhere
     local fake; fake="$(mktemp -d)"; mkdir -p "$fake/bin"
@@ -1809,6 +1809,124 @@ test_sync_clears_stale_caches() {
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
+test_install_libraries_fonts() {
+    local desc="install_libraries.sh: the fonts step installs only missing preset fonts where Alacritty runs: a pinned, checked archive on Linux (refused on a checksum mismatch), the Windows font folder plus registry under WSL, Homebrew casks on macOS; nothing without Alacritty"
+    local script="$SCRIPTS_DIR/install_libraries.sh" work good=true out; work="$(mktemp -d)"
+    # fixture archives laid out like the real ones
+    mkdir -p "$work/src/fira" "$work/src/MoralerspaceHW_v2.0.0" "$work/bin" "$work/fonts" "$work/sys"
+    local f
+    for f in Regular Bold Light Medium Retina SemiBold; do echo "fira $f" > "$work/src/fira/FiraCodeNerdFont-$f.ttf"; done
+    echo mono > "$work/src/fira/FiraCodeNerdFontMono-Regular.ttf"
+    for f in Regular Bold Italic BoldItalic; do echo "neon $f" > "$work/src/MoralerspaceHW_v2.0.0/MoralerspaceNeonHW-$f.ttf"; done
+    echo argon > "$work/src/MoralerspaceHW_v2.0.0/MoralerspaceArgonHW-Regular.ttf"
+    tar -cJf "$work/FiraCode.tar.xz" -C "$work/src/fira" .
+    ( cd "$work/src" && zip -qr "$work/MoralerspaceHW_v2.0.0.zip" MoralerspaceHW_v2.0.0 )
+    printf '#!/bin/sh\nprintf "%%s\\n" "$(basename "$0") $*" >> "%s/log"\n' "$work" > "$work/bin/_log"; chmod +x "$work/bin/_log"
+    for f in alacritty alacritty.exe reg.exe brew fc-cache; do ln -s _log "$work/bin/$f"; done
+    cat > "$work/bin/wslpath" <<'STUB'
+#!/bin/sh
+printf 'C:\\fonts\\%s\n' "$(basename "$2")"
+STUB
+    chmod +x "$work/bin/wslpath"
+    # count_fonts PREFIX: how many files in the install dir start with PREFIX
+    count_fonts() { local f n=0; for f in "$work/fonts/$1"*; do [[ -e "$f" ]] && n=$((n + 1)); done; echo "$n"; }
+    # run_fonts OS IS_WSL: install_fonts with the fixtures, prints the log and the fonts dir
+    run_fonts() {
+        : > "$work/log"
+        (
+            export PATH="$work/bin:$PATH"
+            source "$script"
+            # shellcheck disable=SC2034  # read by install_fonts
+            OS="$1" IS_WSL="$2" FONTS_DIRS="$work/fonts:$work/sys"
+            # shellcheck disable=SC2034  # read by install_fonts
+            FIRACODE_URL="file://$work/FiraCode.tar.xz" MORALERSPACE_URL="file://$work/MoralerspaceHW_v2.0.0.zip"
+            # shellcheck disable=SC2034  # read by install_fonts
+            FIRACODE_SHA256="${3:-$(sha256sum "$work/FiraCode.tar.xz" | cut -d' ' -f1)}"
+            # shellcheck disable=SC2034  # read by install_fonts
+            MORALERSPACE_SHA256="$(sha256sum "$work/MoralerspaceHW_v2.0.0.zip" | cut -d' ' -f1)"
+            set +e; (set -e; install_fonts) >/dev/null 2>&1; echo "rc=$?"
+        )
+        cat "$work/log"; ls "$work/fonts"
+    }
+    # Linux: both presets' files and nothing else, then the font cache
+    out="$(run_fonts Linux false)"
+    [[ "$out" == *"rc=0"* && "$(count_fonts '')" == 10 && "$out" == *"fc-cache -f $work/fonts"* \
+        && "$out" != *Mono* && "$out" != *Argon* && "$out" != *reg.exe* ]] || { good=false; echo "    linux: $out"; }
+    grep -qx 'fira Bold' "$work/fonts/FiraCodeNerdFont-Bold.ttf" || { good=false; echo "    linux: wrong file content"; }
+    # installed already (here, or in another font dir): nothing downloaded
+    rm -f "$work/fonts/"*; echo x > "$work/sys/FiraCodeNerdFont-Regular.ttf"
+    out="$(run_fonts Linux false)"
+    [[ "$out" == *"rc=0"* && "$(count_fonts FiraCode)" == 0 && "$(count_fonts Moralerspace)" == 4 ]] || { good=false; echo "    skip installed: $out"; }
+    # a checksum mismatch installs nothing of that font and fails the step
+    rm -f "$work/fonts/"* "$work/sys/"*
+    out="$(run_fonts Linux false deadbeef)"
+    [[ "$out" == *"rc=1"* && "$(count_fonts FiraCode)" == 0 ]] || { good=false; echo "    checksum: $out"; }
+    # WSL: copied to the Windows font folder and registered, one value per file
+    rm -f "$work/fonts/"*
+    out="$(run_fonts Linux true)"
+    [[ "$out" == *"rc=0"* && "$(grep -c '^reg.exe add' <<< "$out")" == 10 && "$out" != *fc-cache* \
+        && "$out" == *'/v FiraCodeNerdFont-Bold (TrueType) /t REG_SZ /d C:\fonts\FiraCodeNerdFont-Bold.ttf /f'* ]] || { good=false; echo "    wsl: $out"; }
+    # macOS: the casks, except for a font that is already there
+    rm -f "$work/fonts/"*; echo x > "$work/fonts/MoralerspaceNeonHW-Regular.ttf"
+    out="$(run_fonts Darwin false)"
+    [[ "$out" == *"rc=0"* && "$out" == *"brew install --cask font-fira-code-nerd-font"* && "$out" != *font-moralerspace-hw* ]] || { good=false; echo "    darwin: $out"; }
+    # no Alacritty on Linux: nothing at all
+    rm -f "$work/fonts/"* "$work/bin/alacritty"
+    out="$(run_fonts Linux false)"
+    [[ "$out" == "rc=0" ]] || { good=false; echo "    no alacritty: $out"; }
+    rm -rf "$work"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_alacritty_font_presets() {
+    local desc="Alacritty font: alacritty.toml has no [font] and imports font.toml; sync_to_host writes the OS default preset (firacode on macOS, moralerspace elsewhere) or ALACRITTY_FONT's, from env or install.local.sh; an unknown preset copies nothing; sync_here never pulls font.toml back"
+    local root="$SCRIPTS_DIR/.." work good=true rc name out; work="$(mktemp -d)"
+    grep -q '^\[font' "$root/alacritty/alacritty.toml" && { good=false; echo "    base sets [font]: it would beat the preset"; }
+    grep -qx 'import = \["font.toml"\]' "$root/alacritty/alacritty.toml" || { good=false; echo "    base does not import font.toml"; }
+    for name in moralerspace firacode; do
+        grep -q '^family = ' "$root/alacritty/fonts/$name.toml" || { good=false; echo "    preset $name has no family"; }
+    done
+    # the default per OS, and the override
+    out="$(
+        cd "$SCRIPTS_DIR" || exit 1
+        source ./sync_to_host.sh --yes >/dev/null
+        unset ALACRITTY_FONT
+        OS=Darwin; printf '%s ' "$(alacritty_font_name)"
+        OS=Linux; printf '%s ' "$(alacritty_font_name)"
+        ALACRITTY_FONT=firacode; printf '%s ' "$(alacritty_font_name)"
+        check_alacritty_font && printf 'valid '
+        ALACRITTY_FONT=comic; check_alacritty_font 2>/dev/null || printf 'invalid '
+        # shellcheck disable=SC2034  # read by check_alacritty_font
+        ALACRITTY_FONT="firacode moralerspace"; check_alacritty_font 2>/dev/null || printf 'invalid'
+    )"
+    [[ "$out" == "firacode moralerspace firacode valid invalid invalid" ]] || { good=false; echo "    selection: $out"; }
+    # a full native sync writes the preset next to alacritty.toml
+    _sync_fake_linux "$work"
+    env -u ALACRITTY_FONT -u SYNC_SKIP PATH="$work/bin:$PATH" HOME="$work/home" XDG_CONFIG_HOME="$work/cfg" bash "$SCRIPTS_DIR/sync_to_host.sh" --yes >/dev/null 2>&1
+    cmp -s "$work/home/.config/alacritty/font.toml" "$root/alacritty/fonts/moralerspace.toml" || { good=false; echo "    Linux default not moralerspace"; }
+    cmp -s "$work/home/.config/alacritty/alacritty.toml" "$root/alacritty/alacritty.toml" || { good=false; echo "    alacritty.toml not synced"; }
+    # install.local.sh picks the preset; the environment wins over it
+    mkdir -p "$work/cfg/dot_files"
+    echo 'ALACRITTY_FONT=firacode' > "$work/cfg/dot_files/install.local.sh"
+    env -u ALACRITTY_FONT -u SYNC_SKIP PATH="$work/bin:$PATH" HOME="$work/home" XDG_CONFIG_HOME="$work/cfg" bash "$SCRIPTS_DIR/sync_to_host.sh" --yes >/dev/null 2>&1
+    cmp -s "$work/home/.config/alacritty/font.toml" "$root/alacritty/fonts/firacode.toml" || { good=false; echo "    install.local.sh ALACRITTY_FONT ignored"; }
+    env -u SYNC_SKIP PATH="$work/bin:$PATH" HOME="$work/home" XDG_CONFIG_HOME="$work/cfg" ALACRITTY_FONT=moralerspace bash "$SCRIPTS_DIR/sync_to_host.sh" --yes >/dev/null 2>&1
+    cmp -s "$work/home/.config/alacritty/font.toml" "$root/alacritty/fonts/moralerspace.toml" || { good=false; echo "    env ALACRITTY_FONT should win over the file"; }
+    # a typo stops the run before anything is copied
+    mkdir -p "$work/home2"
+    env -u SYNC_SKIP PATH="$work/bin:$PATH" HOME="$work/home2" XDG_CONFIG_HOME="$work/cfg" ALACRITTY_FONT=comic bash "$SCRIPTS_DIR/sync_to_host.sh" --yes >/dev/null 2>&1; rc=$?
+    [[ "$rc" == 1 && -z "$(ls -A "$work/home2")" ]] || { good=false; echo "    unknown preset: rc=$rc, home2: $(ls -A "$work/home2")"; }
+    # sync_here leaves the presets alone, even when font.toml was edited
+    local repo="$work/repo"; mkdir -p "$repo"
+    cp -R "$SCRIPTS_DIR" "$repo/scripts"; cp -R "$root/alacritty" "$repo/alacritty"
+    echo '# edited' >> "$work/home/.config/alacritty/font.toml"
+    env -u SYNC_SKIP PATH="$work/bin:$PATH" HOME="$work/home" XDG_CONFIG_HOME="$work/cfg" bash "$repo/scripts/sync_here.sh" --yes >/dev/null 2>&1
+    diff -r "$repo/alacritty" "$root/alacritty" >/dev/null || { good=false; echo "    sync_here changed alacritty/: $(diff -r "$repo/alacritty" "$root/alacritty")"; }
+    [[ ! -e "$repo/alacritty/font.toml" ]] || { good=false; echo "    sync_here pulled font.toml"; }
+    rm -rf "$work"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
 test_wsl_alacritty_fragment_has_no_user() {
     local desc="alacritty-wsl.toml names no user: sync_to_host writes the syncing user into the Windows config, and sync_here strips exactly that fragment back off"
     local root="$SCRIPTS_DIR/.." work good=true out; work="$(mktemp -d)"
@@ -1880,6 +1998,8 @@ test_local_settings_lib
 test_sync_skip
 test_sync_clears_stale_caches
 test_wsl_alacritty_fragment_has_no_user
+test_alacritty_font_presets
+test_install_libraries_fonts
 test_starship_session_format_lib
 test_shellcheck_clean
 test_git_config_is_identity_free
