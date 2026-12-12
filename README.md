@@ -305,7 +305,7 @@ the tool result:
 | File | Linter |
 |---|---|
 | `*.sh`, `*.bash`, no extension with an `sh`/`bash`/`dash`/`ksh` shebang | `shellcheck`: warnings, errors and SC2086 (unquoted expansion); other info and style findings are left to the repo's own run |
-| `*.zsh`, `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.zlogout`, a `zsh` shebang | `zsh -n` |
+| `*.zsh`, `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.zlogout`, a `zsh` shebang (also on a `.sh` or `.bash` file) | `zsh -n` |
 | `.github/workflows/*.yml` / `*.yaml` | `actionlint` |
 
 The message names the binary that ran, so a wrong one (an unset mise shim, say)

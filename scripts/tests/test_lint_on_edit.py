@@ -90,6 +90,9 @@ class LinterChoice(Base):
             "#!/usr/bin/env bash\n": "shellcheck",
             "#!/usr/bin/env -S bash -e\n": "shellcheck",
             "#!/usr/bin/env FOO=1 dash\n": "shellcheck",
+            "#!/usr/bin/env -u FOO bash\n": "shellcheck",
+            "#!/usr/bin/env -C /tmp zsh\n": "zsh",
+            "#!/usr/bin/env -u\n": None,
             "#! /bin/zsh -f\n": "zsh",
             "#!/usr/bin/env python3\n": None,
             "#!/usr/bin/env\n": None,
@@ -102,6 +105,12 @@ class LinterChoice(Base):
 
     def test_extension_wins_over_shebang(self):
         self.assertIsNone(self.cmd("tool.py", "#!/bin/sh\n"))
+
+    def test_zsh_shebang_wins_over_sh_extension(self):
+        # shellcheck would fail every zsh script with SC1071
+        self.assertEqual(self.cmd("a.sh", "#!/bin/zsh\n"), "zsh")
+        self.assertEqual(self.cmd("a.bash", "#!/usr/bin/env zsh\n"), "zsh")
+        self.assertEqual(self.cmd("a.sh", "#!/bin/bash\n"), "shellcheck")
 
     def test_shellcheck_uses_compact_output(self):
         c = lint_on_edit.linter_for(self.file("a.sh"))
@@ -188,6 +197,33 @@ class HookAnswers(Base):
             rc, out = self.edit(self.file("a.sh"))
         self.assertIn("(output truncated)", out["reason"])
         self.assertLess(len(out["reason"]), lint_on_edit.MAX_OUTPUT + 500)
+
+    def test_non_utf8_output_is_reported(self):
+        # a real run decodes bytes; an undecodable one must not crash the hook
+        self.stub("shellcheck")
+        (self.bin / "shellcheck").write_text("#!/bin/sh\nprintf 'bad \\377 byte\\n'\nexit 1\n")
+        rc, out = self.edit(self.file("a.sh"))
+        self.assertEqual(rc, 0)
+        self.assertIn("bad \ufffd byte", out["reason"])
+
+    def test_failure_without_output_is_a_note(self):
+        self.stub("zsh")
+        (self.bin / "zsh").write_text("#!/bin/sh\nexit 3\n")
+        rc, out = self.edit(self.file("a.zsh"))
+        self.assertIn("exited 3", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("without output", out["hookSpecificOutput"]["additionalContext"])
+
+    def test_shellcheck_with_only_dropped_findings_is_silent(self):
+        self.stub("shellcheck")
+        (self.bin / "shellcheck").write_text(
+            "#!/bin/sh\necho 'a.sh:1:1: note: A && B || C [SC2015]'\nexit 1\n")
+        self.assertEqual(self.edit(self.file("a.sh")), (0, None))
+
+    def test_unexpected_error_is_a_note(self):
+        with mock.patch.object(lint_on_edit, "lint", side_effect=RuntimeError("boom")):
+            rc, out = self.edit(self.file("a.sh"))
+        self.assertEqual(rc, 0)
+        self.assertIn("boom", out["hookSpecificOutput"]["additionalContext"])
 
     def test_timeout_is_a_note(self):
         self.stub("shellcheck")

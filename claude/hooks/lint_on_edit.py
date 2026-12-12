@@ -23,6 +23,7 @@ from typing import List, Optional, TextIO
 TIMEOUT = 30  # seconds per linter run
 MAX_OUTPUT = 4000  # characters of linter output passed back to Claude
 SH_SHELLS = {"sh", "bash", "dash", "ksh"}
+ENV_ARG_OPTIONS = {"-u", "--unset", "-C", "--chdir"}  # env options that take an argument
 ZSH_FILES = {".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout"}
 SHELLCHECK = ["shellcheck", "-f", "gcc"]
 # shellcheck findings kept: warning and error, plus these info-level codes.
@@ -43,7 +44,14 @@ def interpreter(path: Path) -> Optional[str]:
         return None
     words = first[2:].decode("utf-8", "replace").split()
     if words and os.path.basename(words[0]) == "env":
-        words = [w for w in words[1:] if not w.startswith("-") and "=" not in w]
+        rest, words = words[1:], []
+        while rest:
+            w = rest.pop(0)
+            if w in ENV_ARG_OPTIONS:
+                rest = rest[1:]  # the option's argument
+            elif not w.startswith("-") and "=" not in w:
+                words = [w]
+                break
     return os.path.basename(words[0]) if words else None
 
 
@@ -53,6 +61,9 @@ def linter_for(path: Path) -> Optional[List[str]]:
             and path.parent.parent.name == ".github":
         return ["actionlint", "-oneline", "-no-color", str(path)]
     if path.suffix in (".sh", ".bash"):
+        # shellcheck refuses zsh, so a zsh shebang wins over the extension
+        if interpreter(path) == "zsh":
+            return ["zsh", "-n", str(path)]
         return SHELLCHECK + [str(path)]
     if path.suffix == ".zsh" or path.name in ZSH_FILES:
         return ["zsh", "-n", str(path)]
@@ -91,17 +102,22 @@ def lint(path: Path) -> Optional[dict]:
                     "Do not report it as lint-clean.")
     try:
         proc = subprocess.run([exe] + cmd[1:], cwd=str(path.parent), capture_output=True,
-                              text=True, timeout=TIMEOUT)
+                              text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
         return note(f"lint_on_edit: {cmd[0]} timed out after {TIMEOUT}s on {path}, "
                     "so it was not linted.")
     except OSError as e:
         return note(f"lint_on_edit: could not run {exe} on {path}: {e}")
-    output = (proc.stdout + proc.stderr).strip()
-    if cmd[0] == "shellcheck" and proc.returncode == 1:
-        output = shellcheck_kept(output)
-    if proc.returncode == 0 or not output:
+    if proc.returncode == 0:
         return None
+    output = (proc.stdout + proc.stderr).strip()
+    if cmd[0] == "shellcheck" and proc.returncode == 1 and output:
+        output = shellcheck_kept(output)
+        if not output:
+            return None  # only findings below the kept level
+    elif not output:
+        return note(f"lint_on_edit: {exe} exited {proc.returncode} on {path} without output, "
+                    "so it was not linted.")
     if len(output) > MAX_OUTPUT:
         output = output[:MAX_OUTPUT] + "\n... (output truncated)"
     return {"decision": "block",
@@ -121,7 +137,10 @@ def main(stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
         path = Path(event.get("cwd") or os.getcwd()) / path
     if not path.is_file():
         return 0
-    answer = lint(path)
+    try:
+        answer = lint(path)
+    except Exception as e:  # never let a bug pass the file as clean
+        answer = note(f"lint_on_edit: failed on {path}, so it was not linted: {e!r}")
     if answer is not None:
         json.dump(answer, stdout)
         stdout.write("\n")
