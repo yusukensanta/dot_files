@@ -191,19 +191,20 @@ write_herdr_skill() {
     rm -f "$tmp"
 }
 
-# warn_unless_guard_registered SETTINGS: the hook does nothing until a
-# PreToolUse entry in SETTINGS runs it.
-warn_unless_guard_registered() {
-    jq -e '[.hooks.PreToolUse[]?.hooks[]?.command // "" | contains("git_guard.py")] | any' \
+# warn_unless_hook_registered SETTINGS EVENT SCRIPT EFFECT SECTION: a hook does
+# nothing until an EVENT entry in SETTINGS runs SCRIPT.
+warn_unless_hook_registered() {
+    jq -e --arg event "$2" --arg script "$3" \
+        '[.hooks[$event][]?.hooks[]?.command // "" | contains($script)] | any' \
         "$1" >/dev/null 2>&1 && return 0
     echo ""
-    echo "⚠️  git_guard is not registered in $1, so pushes and merges are not"
-    echo "   guarded. See \"Push and merge guard\" in the README."
+    echo "⚠️  ${3%.py} is not registered in $1, so $4."
+    echo "   See \"$5\" in the README."
 }
 
 # Claude Code user-scope config: CLAUDE.md, the statusline script, the
 # usage-tuning script and skill, hagent (script, command link, skill, Linux
-# units, herdr's own skill), the git guard hook, and the statusLine key of
+# units, herdr's own skill), the git guard and lint hooks, and the statusLine key of
 # settings.json (merged with jq — see "CLAUDE CODE" in lib/sync_common.sh; the
 # rest of settings.json is never touched).
 sync_claude_config() {
@@ -231,6 +232,8 @@ sync_claude_config() {
     # The push and merge guard hook. Registering it in settings.json and naming
     # personal accounts (~/.claude/git-guard.json) are per machine (see README).
     sync_file "$REPO_DIR/claude/hooks/git_guard.py" "$claude_dir/hooks/git_guard.py" "claude/hooks/git_guard.py"
+    # Lints shell, zsh and workflow files after each edit; registered per machine.
+    sync_file "$REPO_DIR/claude/hooks/lint_on_edit.py" "$claude_dir/hooks/lint_on_edit.py" "claude/hooks/lint_on_edit.py"
     # rsync -a carries the source's mode over; pin the intended ones.
     if ! $DRY_RUN; then
         [[ -f "$claude_dir/CLAUDE.md" ]] && ! is_sync_skipped claude-md && chmod 644 "$claude_dir/CLAUDE.md"
@@ -240,12 +243,16 @@ sync_claude_config() {
         [[ -f "$claude_dir/scripts/hagent.py" ]] && chmod 755 "$claude_dir/scripts/hagent.py"
         [[ -f "$claude_dir/skills/herdr-agents/SKILL.md" ]] && chmod 644 "$claude_dir/skills/herdr-agents/SKILL.md"
         [[ -f "$claude_dir/hooks/git_guard.py" ]] && chmod 755 "$claude_dir/hooks/git_guard.py"
+        [[ -f "$claude_dir/hooks/lint_on_edit.py" ]] && chmod 755 "$claude_dir/hooks/lint_on_edit.py"
     fi
     echo ""
     echo "📄 Syncing: statusLine -> $claude_dir/settings.json"
     merge_claude_statusline "$REPO_DIR/claude/statusline.json" "$claude_dir/settings.json" \
         || FAILURES=$((FAILURES + 1))
-    warn_unless_guard_registered "$claude_dir/settings.json"
+    warn_unless_hook_registered "$claude_dir/settings.json" PreToolUse git_guard.py \
+        "pushes and merges are not guarded" "Push and merge guard"
+    warn_unless_hook_registered "$claude_dir/settings.json" PostToolUse lint_on_edit.py \
+        "edited files are not linted" "Lint on edit"
 }
 
 # Windows-native Alacritty (WSL only) needs the WSL-only shell override

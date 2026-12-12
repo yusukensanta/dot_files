@@ -825,7 +825,8 @@ test_install_libraries_command_sequence() {
     local stubs="sudo apt-get apt-add-repository apt-cache curl unzip git mise cargo pip nvim gpg dpkg lsb_release tee uname brew"
     local out good=true
     out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "$stubs" FAKE_OS=Darwin)"
-    [[ "$out" == *"brew install curl unzip git zsh"* && "$out" != *"apt-get"* && "$out" == *"mise use --global go@latest"* && "$out" == *"exit=0"* ]] || good=false
+    [[ "$out" == *"brew install curl unzip git zsh"*"shellcheck"* && "$out" != *"apt-get"* && "$out" == *"mise use --global go@latest"* \
+        && "$out" == *"mise use --global actionlint@latest"* && "$out" == *"exit=0"* ]] || good=false
     out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "$stubs" FAKE_OS=Linux FAKE_REL=6.1.0-generic)"
     [[ "$out" == *"mise use --global poetry@latest"* && "$out" == *"pip install pynvim"* && "$out" == *"exit=0"* ]] || good=false
     out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "$stubs" FAKE_OS=FreeBSD)"
@@ -1265,7 +1266,7 @@ test_claude_hagent_sync() {
 }
 
 test_claude_git_guard_sync() {
-    local desc="git guard: the hook reaches \$HOME as 755; dry run and SYNC_SKIP=claude write nothing; sync_here pulls back the script but not git-guard.json or other hooks"
+    local desc="hooks: git_guard and lint_on_edit reach \$HOME as 755; dry run and SYNC_SKIP=claude write nothing; sync_here pulls back the scripts but not their per-machine settings or other hooks"
     local work; work="$(mktemp -d)"
     local repo="$work/repo" good=true home="$work/home" hook=.claude/hooks/git_guard.py
     mkdir -p "$repo" "$home"
@@ -1286,15 +1287,19 @@ test_claude_git_guard_sync() {
 
     push "$home"
     cmp -s "$repo/claude/hooks/git_guard.py" "$home/$hook" && [[ "$(fmode "$home/$hook")" == "755" ]] || { good=false; echo "    git_guard.py missing or not 755"; }
-    [[ ! -e "$home/.claude/git-guard.json" ]] || { good=false; echo "    per-machine git-guard.json must not be created"; }
+    cmp -s "$repo/claude/hooks/lint_on_edit.py" "$home/.claude/hooks/lint_on_edit.py" \
+        && [[ "$(fmode "$home/.claude/hooks/lint_on_edit.py")" == "755" ]] || { good=false; echo "    lint_on_edit.py missing or not 755"; }
+    [[ ! -e "$home/.claude/git-guard.json" && ! -e "$home/.claude/lint-on-edit.json" ]] || { good=false; echo "    per-machine hook settings must not be created"; }
 
     local skipped
     mkdir -p "$work/skip"
     skipped="$(cd "$SCRIPTS_DIR" && HOME="$work/skip" SYNC_SKIP=claude bash ./sync_to_host.sh --yes --dry-run 2>&1)"
-    [[ "$skipped" != *git_guard* ]] || { good=false; echo "    SYNC_SKIP=claude still handles the hook"; }
+    [[ "$skipped" != *git_guard* && "$skipped" != *lint_on_edit* ]] || { good=false; echo "    SYNC_SKIP=claude still handles the hooks"; }
 
     echo "# edited on host" >> "$home/$hook"; chmod 600 "$home/$hook"
+    echo "# lint edited on host" >> "$home/.claude/hooks/lint_on_edit.py"; chmod 600 "$home/.claude/hooks/lint_on_edit.py"
     echo '{"personal_accounts":["github.com/someone-private"]}' > "$home/.claude/git-guard.json"
+    echo '{"skip":["someone-private-linter"]}' > "$home/.claude/lint-on-edit.json"
     echo "# not ours" > "$home/.claude/hooks/other-hook.sh"
     local repo2="$work/repo2"; cp -R "$repo" "$repo2"
     (
@@ -1307,6 +1312,8 @@ test_claude_git_guard_sync() {
     )
     grep -q '# edited on host' "$repo2/claude/hooks/git_guard.py" 2>/dev/null || { good=false; echo "    claude/hooks/git_guard.py not pulled"; }
     [[ "$(fmode "$repo2/claude/hooks/git_guard.py")" == "755" ]] || { good=false; echo "    repo mode leaked from host"; }
+    grep -q '# lint edited on host' "$repo2/claude/hooks/lint_on_edit.py" 2>/dev/null \
+        && [[ "$(fmode "$repo2/claude/hooks/lint_on_edit.py")" == "755" ]] || { good=false; echo "    lint_on_edit.py not pulled as 755"; }
     [[ ! -e "$repo2/claude/hooks/other-hook.sh" ]] && ! grep -rq 'someone-private' "$repo2/claude" \
         || { good=false; echo "    another hook or git-guard.json leaked into repo"; }
     unset -f push
@@ -1315,7 +1322,7 @@ test_claude_git_guard_sync() {
 }
 
 test_claude_work_machine_sync() {
-    local desc="work machine: SYNC_SKIP=claude-md keeps CLAUDE.md out of both directions but installs the hook; CLAUDE.local.md stays on the host; an unregistered hook is reported"
+    local desc="work machine: SYNC_SKIP=claude-md keeps CLAUDE.md out of both directions but installs the hooks; CLAUDE.local.md stays on the host; each unregistered hook is reported"
     local work; work="$(mktemp -d)"
     local repo="$work/repo" good=true home="$work/home" out
     mkdir -p "$repo" "$home/.claude"
@@ -1336,13 +1343,23 @@ test_claude_work_machine_sync() {
     [[ "$(cat "$home/.claude/CLAUDE.md")" == "employer rules" && "$(fmode "$home/.claude/CLAUDE.md")" == "600" ]] \
         || { good=false; echo "    SYNC_SKIP=claude-md changed the host's CLAUDE.md"; }
     [[ -x "$home/.claude/hooks/git_guard.py" ]] || { good=false; echo "    SYNC_SKIP=claude-md also skipped the hook"; }
-    [[ "$out" == *"git_guard is not registered"* ]] || { good=false; echo "    no warning without a registered hook"; }
+    [[ "$out" == *"git_guard is not registered"* && "$out" == *"lint_on_edit is not registered"* ]] \
+        || { good=false; echo "    no warning without registered hooks"; }
+    [[ "$out" == *'See "Lint on edit" in the README'* ]] || { good=false; echo "    lint warning does not point to its README section"; }
     # a mention outside hooks is not a registration
     echo '{"permissions":{"allow":["Bash(python3 git_guard.py)"]}}' > "$home/.claude/settings.json"
     [[ "$(push claude-md)" == *"git_guard is not registered"* ]] || { good=false; echo "    a permission entry counted as registration"; }
     echo '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"python3 ~/.claude/hooks/git_guard.py"}]}]}}' \
         > "$home/.claude/settings.json"
-    [[ "$(push claude-md)" != *"git_guard is not registered"* ]] || { good=false; echo "    warned although the hook is registered"; }
+    out="$(push claude-md)"
+    [[ "$out" != *"git_guard is not registered"* ]] || { good=false; echo "    warned although the hook is registered"; }
+    # registered under the wrong event still counts as missing
+    [[ "$out" == *"lint_on_edit is not registered"* ]] || { good=false; echo "    lint hook counted as registered without a PostToolUse entry"; }
+    echo '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"python3 ~/.claude/hooks/lint_on_edit.py"}]}],"PostToolUse":[{"matcher":"Write|Edit","hooks":[{"type":"command","command":"python3 ~/.claude/hooks/lint_on_edit.py"}]}]}}' \
+        > "$home/.claude/settings.json"
+    out="$(push claude-md)"
+    [[ "$out" != *"lint_on_edit is not registered"* && "$out" == *"git_guard is not registered"* ]] \
+        || { good=false; echo "    registration checks mixed up the hooks or events"; }
     (cd "$SCRIPTS_DIR" && HOME="$home" SYNC_SKIP=claude-md bash ./sync_to_host.sh --yes --dry-run >/dev/null 2>&1) \
         || { good=false; echo "    claude-md is not an accepted SYNC_SKIP name"; }
 
@@ -1435,7 +1452,7 @@ test_claude_repo_files_publishable() {
     local root="$SCRIPTS_DIR/.." good=true f
     for f in CLAUDE.md statusline-command.sh statusline.json scripts/usage_report.py skills/usage-tuning/SKILL.md \
         scripts/hagent.py skills/herdr-agents/SKILL.md systemd/hagent-clean.service systemd/hagent-clean.timer \
-        hooks/git_guard.py; do
+        hooks/git_guard.py hooks/lint_on_edit.py; do
         [[ -s "$root/claude/$f" ]] || { good=false; echo "    missing claude/$f"; continue; }
         if git -C "$root" rev-parse --git-dir >/dev/null 2>&1 && git -C "$root" check-ignore -q "claude/$f"; then good=false; echo "    claude/$f is gitignored"; fi
         ! grep -qE 'sk-ant-|ghp_[A-Za-z0-9]|AKIA[0-9A-Z]{12}|xox[bp]-|BEGIN [A-Z ]*PRIVATE KEY' "$root/claude/$f" || { good=false; echo "    secret-like string in claude/$f"; }
@@ -1449,9 +1466,9 @@ test_claude_repo_files_publishable() {
     if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
         [[ -s "$root/CLAUDE.md" ]] && ! git -C "$root" check-ignore -q CLAUDE.md || { good=false; echo "    project CLAUDE.md missing or gitignored"; }
     fi
-    [[ -x "$root/claude/hooks/git_guard.py" ]] || { good=false; echo "    git_guard.py not executable"; }
+    [[ -x "$root/claude/hooks/git_guard.py" && -x "$root/claude/hooks/lint_on_edit.py" ]] || { good=false; echo "    a hook is not executable"; }
     ! grep -qE '/mnt/c/Users/[A-Za-z0-9_.-]+/|/home/[a-z][a-z0-9_-]+/' "$root/claude/scripts/hagent.py" "$root/claude/skills/herdr-agents/SKILL.md" \
-        "$root/claude/hooks/git_guard.py" || { good=false; echo "    personal-looking absolute path in hagent or hook files"; }
+        "$root/claude/hooks/git_guard.py" "$root/claude/hooks/lint_on_edit.py" || { good=false; echo "    personal-looking absolute path in hagent or hook files"; }
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
@@ -1588,6 +1605,9 @@ test_install_libraries_steps() {
     # dev tools: Go yq from mise (never apt's Python yq), btop from apt, hyperfine/tokei from cargo
     [[ "$out" == *"mise use --global yq@latest"* && "$out" == *"sudo apt-get install -y btop"* && "$out" == *"cargo install hyperfine"* && "$out" == *"cargo install tokei"* ]] || { good=false; echo "    dev tools: $out"; }
     ! grep -qE '^sudo apt-get install .*\byq\b' <<< "$out" || { good=false; echo "    yq must not come from apt"; }
+    # the lint_on_edit hook's linters: shellcheck from apt, actionlint from mise
+    grep -qE '^sudo apt-get install .*\bshellcheck\b' <<< "$out" && [[ "$out" == *"mise use --global actionlint@latest"* ]] \
+        || { good=false; echo "    linters: $out"; }
     # with rust: coursier for Metals, pins from rust-toolchain.toml, the toolchain's rust-analyzer
     [[ "$out" == *"mise use --global coursier@latest"* && "$out" == *"mise settings add idiomatic_version_file_enable_tools rust"* \
         && "$out" == *"mise exec -- rustup component add rust-analyzer rust-src"* ]] || { good=false; echo "    rust/scala tooling: $out"; }
