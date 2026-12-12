@@ -18,7 +18,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional, TextIO
+from typing import FrozenSet, List, NamedTuple, Optional, TextIO
 
 TIMEOUT = 30  # seconds per linter run
 MAX_OUTPUT = 4000  # characters of linter output passed back to Claude
@@ -77,12 +77,52 @@ def linter_for(path: Path) -> Optional[List[str]]:
     return None
 
 
-def shellcheck_kept(output: str) -> str:
+class Config(NamedTuple):
+    """Per-machine settings from ~/.claude/lint-on-edit.json (never synced)."""
+
+    skip: FrozenSet[str] = frozenset()  # linters not to run: shellcheck, zsh, actionlint
+    shellcheck_also: FrozenSet[str] = frozenset()  # more codes kept on top of SHELLCHECK_ALSO
+    timeout: float = TIMEOUT
+    invalid: str = ""  # why the file was not used, when it was not
+
+
+LINTERS = {"shellcheck", "zsh", "actionlint"}
+CONFIG_KEYS = {"skip", "shellcheck_also", "timeout"}
+
+
+def load_config(path: Path) -> Config:
+    """Read PATH; a missing file means defaults, an invalid one defaults plus a reason."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return Config()
+    except (OSError, ValueError) as e:
+        return Config(invalid=f"unreadable ({e})")
+    if not isinstance(data, dict):
+        return Config(invalid="not a JSON object")
+    # A misspelled key would silently do nothing, so the whole file is refused.
+    unknown = set(data) - CONFIG_KEYS
+    if unknown:
+        return Config(invalid=f"unknown keys {sorted(unknown)}")
+    skip = data.get("skip", [])
+    also = data.get("shellcheck_also", [])
+    timeout = data.get("timeout", TIMEOUT)
+    if not (isinstance(skip, list) and set(skip) <= LINTERS):
+        return Config(invalid=f"skip must list some of {sorted(LINTERS)}")
+    if not (isinstance(also, list)
+            and all(isinstance(c, str) and re.fullmatch(r"SC\d+", c) for c in also)):
+        return Config(invalid='shellcheck_also must list codes such as "SC2046"')
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 600:
+        return Config(invalid="timeout must be a number of seconds from 1 to 600")
+    return Config(frozenset(skip), frozenset(also), float(timeout))
+
+
+def shellcheck_kept(output: str, also: FrozenSet[str] = frozenset()) -> str:
     """The lines of shellcheck's gcc output worth blocking on."""
     kept = []
     for line in output.splitlines():
         m = SHELLCHECK_LINE.search(line)
-        if m is None or m.group(1) in ("error", "warning") or m.group(2) in SHELLCHECK_ALSO:
+        if m is None or m.group(1) in ("error", "warning") or m.group(2) in SHELLCHECK_ALSO | also:
             kept.append(line)
     return "\n".join(kept)
 
@@ -91,10 +131,10 @@ def note(text: str) -> dict:
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}
 
 
-def lint(path: Path) -> Optional[dict]:
+def lint(path: Path, config: Config = Config()) -> Optional[dict]:
     """Run the linter for PATH; return the hook's JSON answer, or None for silence."""
     cmd = linter_for(path)
-    if cmd is None:
+    if cmd is None or cmd[0] in config.skip:
         return None
     exe = shutil.which(cmd[0])
     if exe is None:
@@ -102,9 +142,9 @@ def lint(path: Path) -> Optional[dict]:
                     "Do not report it as lint-clean.")
     try:
         proc = subprocess.run([exe] + cmd[1:], cwd=str(path.parent), capture_output=True,
-                              text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT)
+                              text=True, encoding="utf-8", errors="replace", timeout=config.timeout)
     except subprocess.TimeoutExpired:
-        return note(f"lint_on_edit: {cmd[0]} timed out after {TIMEOUT}s on {path}, "
+        return note(f"lint_on_edit: {cmd[0]} timed out after {config.timeout:g}s on {path}, "
                     "so it was not linted.")
     except OSError as e:
         return note(f"lint_on_edit: could not run {exe} on {path}: {e}")
@@ -112,7 +152,7 @@ def lint(path: Path) -> Optional[dict]:
         return None
     output = (proc.stdout + proc.stderr).strip()
     if cmd[0] == "shellcheck" and proc.returncode == 1 and output:
-        output = shellcheck_kept(output)
+        output = shellcheck_kept(output, config.shellcheck_also)
         if not output:
             return None  # only findings below the kept level
     elif not output:
@@ -137,10 +177,16 @@ def main(stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
         path = Path(event.get("cwd") or os.getcwd()) / path
     if not path.is_file():
         return 0
+    config = load_config(Path.home() / ".claude" / "lint-on-edit.json")
     try:
-        answer = lint(path)
+        answer = lint(path, config)
     except Exception as e:  # never let a bug pass the file as clean
         answer = note(f"lint_on_edit: failed on {path}, so it was not linted: {e!r}")
+    if config.invalid:
+        warning = f"lint_on_edit: ~/.claude/lint-on-edit.json is {config.invalid}; defaults were used."
+        answer = dict(answer or {})
+        context = answer.get("hookSpecificOutput", {}).get("additionalContext")
+        answer["hookSpecificOutput"] = note(f"{context}\n{warning}" if context else warning)["hookSpecificOutput"]
     if answer is not None:
         json.dump(answer, stdout)
         stdout.write("\n")

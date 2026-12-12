@@ -34,6 +34,12 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
+        self.home = self.tmp / "home"
+        (self.home / ".claude").mkdir(parents=True)
+
+    def config(self, data) -> None:
+        text = data if isinstance(data, str) else json.dumps(data)
+        (self.home / ".claude" / "lint-on-edit.json").write_text(text)
 
     def stub(self, *names: str) -> None:
         for name in names:
@@ -51,7 +57,7 @@ class Base(unittest.TestCase):
         """Run main() with PAYLOAD on stdin and only the stubs on PATH."""
         text = payload if isinstance(payload, str) else json.dumps(payload)
         out = io.StringIO()
-        environ = {"PATH": str(self.bin)}
+        environ = {"PATH": str(self.bin), "HOME": str(self.home)}
         environ.update(env or {})
         with mock.patch.dict(os.environ, environ, clear=True):
             rc = lint_on_edit.main(io.StringIO(text), out)
@@ -244,6 +250,78 @@ class HookAnswers(Base):
                 with mock.patch("sys.stderr", new=io.StringIO()) as err:
                     self.assertEqual(self.run_hook(payload), (1, None))
                 self.assertIn("unreadable hook input", err.getvalue())
+
+
+class MachineConfig(Base):
+    def test_missing_file_means_defaults(self):
+        self.assertEqual(lint_on_edit.load_config(self.home / "none.json"), lint_on_edit.Config())
+
+    def test_valid_file(self):
+        self.config({"skip": ["actionlint"], "shellcheck_also": ["SC2046"], "timeout": 5})
+        c = lint_on_edit.load_config(self.home / ".claude" / "lint-on-edit.json")
+        self.assertEqual((c.skip, c.shellcheck_also, c.timeout, c.invalid),
+                         (frozenset({"actionlint"}), frozenset({"SC2046"}), 5.0, ""))
+
+    def test_invalid_files_are_refused_with_a_reason(self):
+        cases = {
+            "{not json": "unreadable",
+            "[]": "not a JSON object",
+            '{"skp": []}': "unknown keys",
+            '{"skip": ["eslint"]}': "skip must list",
+            '{"skip": "actionlint"}': "skip must list",
+            '{"shellcheck_also": ["2046"]}': "shellcheck_also must list",
+            '{"timeout": 0}': "timeout must be",
+            '{"timeout": true}': "timeout must be",
+            '{"timeout": "5"}': "timeout must be",
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.config(text)
+                c = lint_on_edit.load_config(self.home / ".claude" / "lint-on-edit.json")
+                self.assertIn(want, c.invalid)
+                self.assertEqual(c.skip, frozenset())
+
+    def test_skipped_linter_is_silent(self):
+        self.stub("actionlint", "shellcheck")
+        self.config({"skip": ["actionlint"]})
+        wf = self.file("r/.github/workflows/ci.yml", "on: push\n")
+        self.assertEqual(self.edit(wf, STUB_RC="1"), (0, None))
+        self.assertEqual(self.edit(self.file("a.sh"), STUB_RC="1")[1]["decision"], "block")
+
+    def test_extra_shellcheck_codes_are_kept(self):
+        self.stub("shellcheck")
+        (self.bin / "shellcheck").write_text(
+            "#!/bin/sh\necho 'a.sh:1:1: note: A && B || C [SC2015]'\nexit 1\n")
+        p = self.file("a.sh")
+        self.assertEqual(self.edit(p), (0, None))
+        self.config({"shellcheck_also": ["SC2015"]})
+        self.assertIn("SC2015", self.edit(p)[1]["reason"])
+
+    def test_timeout_setting_is_used(self):
+        self.stub("shellcheck")
+        self.config({"timeout": 7})
+        with mock.patch.object(lint_on_edit.subprocess, "run", wraps=subprocess.run) as run:
+            self.edit(self.file("a.sh"))
+        self.assertEqual(run.call_args.kwargs["timeout"], 7.0)
+
+    def test_invalid_file_warns_and_still_lints(self):
+        self.stub("shellcheck")
+        self.config('{"skip": ["shellcheck"], "typo": 1}')
+        rc, out = self.edit(self.file("a.sh"), STUB_RC="1")
+        self.assertEqual(out["decision"], "block")  # defaults: shellcheck not skipped
+        self.assertIn("lint-on-edit.json is unknown keys", out["hookSpecificOutput"]["additionalContext"])
+
+    def test_invalid_file_warning_joins_other_notes(self):
+        self.config("[]")
+        rc, out = self.edit(self.file("a.sh"))  # shellcheck not on PATH
+        ctx = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("not on PATH", ctx)
+        self.assertIn("not a JSON object", ctx)
+
+    def test_invalid_file_warns_on_a_clean_or_unlinted_file(self):
+        self.config("[]")
+        rc, out = self.edit(self.file("notes.md"))
+        self.assertIn("defaults were used", out["hookSpecificOutput"]["additionalContext"])
 
 
 @unittest.skipUnless(shutil.which("shellcheck") and shutil.which("zsh"), "needs shellcheck and zsh")

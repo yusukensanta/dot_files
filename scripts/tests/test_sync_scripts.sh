@@ -1266,7 +1266,7 @@ test_claude_hagent_sync() {
 }
 
 test_claude_git_guard_sync() {
-    local desc="hooks: git_guard and lint_on_edit reach \$HOME as 755; dry run and SYNC_SKIP=claude write nothing; sync_here pulls back the scripts but not git-guard.json or other hooks"
+    local desc="hooks: git_guard and lint_on_edit reach \$HOME as 755; dry run and SYNC_SKIP=claude write nothing; sync_here pulls back the scripts but not their per-machine settings or other hooks"
     local work; work="$(mktemp -d)"
     local repo="$work/repo" good=true home="$work/home" hook=.claude/hooks/git_guard.py
     mkdir -p "$repo" "$home"
@@ -1289,7 +1289,7 @@ test_claude_git_guard_sync() {
     cmp -s "$repo/claude/hooks/git_guard.py" "$home/$hook" && [[ "$(fmode "$home/$hook")" == "755" ]] || { good=false; echo "    git_guard.py missing or not 755"; }
     cmp -s "$repo/claude/hooks/lint_on_edit.py" "$home/.claude/hooks/lint_on_edit.py" \
         && [[ "$(fmode "$home/.claude/hooks/lint_on_edit.py")" == "755" ]] || { good=false; echo "    lint_on_edit.py missing or not 755"; }
-    [[ ! -e "$home/.claude/git-guard.json" ]] || { good=false; echo "    per-machine git-guard.json must not be created"; }
+    [[ ! -e "$home/.claude/git-guard.json" && ! -e "$home/.claude/lint-on-edit.json" ]] || { good=false; echo "    per-machine hook settings must not be created"; }
 
     local skipped
     mkdir -p "$work/skip"
@@ -1299,6 +1299,7 @@ test_claude_git_guard_sync() {
     echo "# edited on host" >> "$home/$hook"; chmod 600 "$home/$hook"
     echo "# lint edited on host" >> "$home/.claude/hooks/lint_on_edit.py"; chmod 600 "$home/.claude/hooks/lint_on_edit.py"
     echo '{"personal_accounts":["github.com/someone-private"]}' > "$home/.claude/git-guard.json"
+    echo '{"skip":["someone-private-linter"]}' > "$home/.claude/lint-on-edit.json"
     echo "# not ours" > "$home/.claude/hooks/other-hook.sh"
     local repo2="$work/repo2"; cp -R "$repo" "$repo2"
     (
