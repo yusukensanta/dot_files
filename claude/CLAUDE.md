@@ -74,7 +74,7 @@ User scope holds only cross-project rules. Anything specific to one repo belongs
 
 ## Self-Review Before Reporting
 
-After editing shell, Lua, TOML, or other config files: re-read the edited hunk in full, check for quoting/word-splitting issues, unbalanced braces, and multi-flag misuse, and run the file's linter or a syntax check (`bash -n`, `nvim --headless '+qa'`, `starship config`, etc.) before saying the task is done. Before calling a result clean, check which binary produced it (`command -v`; a mise shim with no version set only prints an error). The Bash tool runs zsh, where an unquoted `$var` does not word-split: pass lists as arrays. Stop processes by PID, never with a pattern `pkill`, which can match your own shell.
+After editing shell, Lua, TOML, or other config files: re-read the edited hunk in full, check for quoting/word-splitting issues, unbalanced braces, and multi-flag misuse, and run the file's linter or a syntax check (`bash -n`, `nvim --headless '+qa'`, `starship config`, etc.) before saying the task is done. Before calling a result clean, check which binary produced it (`command -v`; a version-manager shim with no version set only prints an error). Check which shell the Bash tool runs: in zsh an unquoted `$var` does not word-split, so pass lists as arrays. Stop processes by PID, never with a pattern `pkill`, which can match your own shell.
 
 ## Token Economy
 
