@@ -296,6 +296,32 @@ push run by another script, piped into a shell, run over SSH or sent with
 `curl` is not seen, nor are `gh` and `glab` aliases, `az devops invoke`, or
 anything done in a web page. Protect important branches on the server too.
 
+### Lint on edit (`lint_on_edit`)
+
+`claude/hooks/lint_on_edit.py` is a Claude Code `PostToolUse` hook. After each
+`Write` or `Edit` it lints the file and hands problems back to Claude next to
+the tool result:
+
+| File | Linter |
+|---|---|
+| `*.sh`, `*.bash`, no extension with an `sh`/`bash`/`dash`/`ksh` shebang | `shellcheck`: warnings, errors and SC2086 (unquoted expansion); other info and style findings are left to the repo's own run |
+| `*.zsh`, `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.zlogout`, a `zsh` shebang | `zsh -n` |
+| `.github/workflows/*.yml` / `*.yaml` | `actionlint` |
+
+The message names the binary that ran, so a wrong one (an unset mise shim, say)
+shows. A linter that is not on `PATH` or times out is reported as "not
+linted", never as clean. Other files are left alone.
+
+Register it in `~/.claude/settings.json` after `sync_to_host.sh` has installed
+the script (until then, every edit reports the missing file):
+
+```json
+{"hooks": {"PostToolUse": [{"matcher": "Write|Edit", "hooks": [
+  {"type": "command", "command": "python3 \"$HOME/.claude/hooks/lint_on_edit.py\"", "timeout": 60}]}]}}
+```
+
+`sync_to_host.sh` warns while the hook is not registered.
+
 ### Parallel sessions with herdr (`hagent`)
 
 `claude/scripts/hagent.py` runs Claude Code sessions in
