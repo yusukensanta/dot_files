@@ -825,7 +825,8 @@ test_install_libraries_command_sequence() {
     local stubs="sudo apt-get apt-add-repository apt-cache curl unzip git mise cargo pip nvim gpg dpkg lsb_release tee uname brew"
     local out good=true
     out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "$stubs" FAKE_OS=Darwin)"
-    [[ "$out" == *"brew install curl unzip git zsh"* && "$out" != *"apt-get"* && "$out" == *"mise use --global go@latest"* && "$out" == *"exit=0"* ]] || good=false
+    [[ "$out" == *"brew install curl unzip git zsh"*"shellcheck"* && "$out" != *"apt-get"* && "$out" == *"mise use --global go@latest"* \
+        && "$out" == *"mise use --global actionlint@latest"* && "$out" == *"exit=0"* ]] || good=false
     out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "$stubs" FAKE_OS=Linux FAKE_REL=6.1.0-generic)"
     [[ "$out" == *"mise use --global poetry@latest"* && "$out" == *"pip install pynvim"* && "$out" == *"exit=0"* ]] || good=false
     out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "$stubs" FAKE_OS=FreeBSD)"
@@ -1603,6 +1604,9 @@ test_install_libraries_steps() {
     # dev tools: Go yq from mise (never apt's Python yq), btop from apt, hyperfine/tokei from cargo
     [[ "$out" == *"mise use --global yq@latest"* && "$out" == *"sudo apt-get install -y btop"* && "$out" == *"cargo install hyperfine"* && "$out" == *"cargo install tokei"* ]] || { good=false; echo "    dev tools: $out"; }
     ! grep -qE '^sudo apt-get install .*\byq\b' <<< "$out" || { good=false; echo "    yq must not come from apt"; }
+    # the lint_on_edit hook's linters: shellcheck from apt, actionlint from mise
+    grep -qE '^sudo apt-get install .*\bshellcheck\b' <<< "$out" && [[ "$out" == *"mise use --global actionlint@latest"* ]] \
+        || { good=false; echo "    linters: $out"; }
     # with rust: coursier for Metals, pins from rust-toolchain.toml, the toolchain's rust-analyzer
     [[ "$out" == *"mise use --global coursier@latest"* && "$out" == *"mise settings add idiomatic_version_file_enable_tools rust"* \
         && "$out" == *"mise exec -- rustup component add rust-analyzer rust-src"* ]] || { good=false; echo "    rust/scala tooling: $out"; }

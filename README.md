@@ -199,7 +199,7 @@ language runtimes globally. To leave steps out or pick the runtimes:
 
 ```bash
 LIBRARIES_SKIP="docker"                 # steps: packages macos fonts mise tpm docker cargo neovim
-LIBRARIES_MISE_RUNTIMES="node python"   # default: go java node python ruby rust terraform sbt coursier poetry yq
+LIBRARIES_MISE_RUNTIMES="node python"   # default: go java node python ruby rust terraform sbt coursier poetry yq actionlint
 ```
 
 **Sync.** `SYNC_SKIP` in the same file keeps things out of both
