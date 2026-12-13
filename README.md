@@ -116,6 +116,8 @@ in an untracked local file that the sync scripts never touch.
 | what gets synced | `scripts/sync_*.sh` | `SYNC_SKIP` in the same file |
 | git | `.config/git/config`, `ignore`, `hooks/` | `~/.gitconfig` (wins over the shared file) |
 | ssh | — | `~/.ssh/config` (never tracked; see below) |
+| Claude Code rules | `claude/CLAUDE.md` | `~/.claude/CLAUDE.local.md` (or `SYNC_SKIP="claude-md"`) |
+| Claude Code hooks | `claude/hooks/` | registration in `~/.claude/settings.json`, `git-guard.json`, `lint-on-edit.json` |
 
 **Abbreviations.** `gs` + Space (or Enter) becomes `git status` on the
 command line; `abbr` lists them all. They are a plain zsh array plus two zle
@@ -199,7 +201,7 @@ language runtimes globally. To leave steps out or pick the runtimes:
 
 ```bash
 LIBRARIES_SKIP="docker"                 # steps: packages macos fonts mise tpm docker cargo neovim
-LIBRARIES_MISE_RUNTIMES="node python"   # default: go java node python ruby rust terraform sbt coursier poetry yq
+LIBRARIES_MISE_RUNTIMES="node python"   # default: go java node python ruby rust terraform sbt coursier poetry yq actionlint
 ```
 
 **Sync.** `SYNC_SKIP` in the same file keeps things out of both
@@ -295,6 +297,48 @@ It reads command text, so it catches mistakes but is not a security boundary: a
 push run by another script, piped into a shell, run over SSH or sent with
 `curl` is not seen, nor are `gh` and `glab` aliases, `az devops invoke`, or
 anything done in a web page. Protect important branches on the server too.
+
+### Lint on edit (`lint_on_edit`)
+
+`claude/hooks/lint_on_edit.py` is a Claude Code `PostToolUse` hook. After each
+`Write` or `Edit` it lints the file and hands problems back to Claude next to
+the tool result:
+
+| File | Linter |
+|---|---|
+| `*.sh`, `*.bash`, no extension with an `sh`/`bash`/`dash`/`ksh` shebang | `shellcheck`: warnings, errors and SC2086 (unquoted expansion); other info and style findings are left to the repo's own run |
+| `*.zsh`, `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.zlogout`, a `zsh` shebang (also on a `.sh` or `.bash` file) | `zsh -n` |
+| `.github/workflows/*.yml` / `*.yaml` | `actionlint` |
+
+The message names the binary that ran, so a wrong one (an unset mise shim, say)
+shows. A linter that is not on `PATH` or times out is reported as "not
+linted", never as clean. Other files are left alone. `install_libraries.sh`
+installs shellcheck (packages step) and actionlint (mise).
+
+Settings, per machine and optional, in `~/.claude/lint-on-edit.json` (never
+synced):
+
+```json
+{"skip": ["actionlint"], "shellcheck_also": ["SC2046"], "timeout": 30}
+```
+
+`skip` turns linters off (`shellcheck`, `zsh`, `actionlint`),
+`shellcheck_also` keeps more info or style codes, and `timeout` is seconds per
+run (1 to 50, default 30; keep it under the hook's own `timeout` above). Each
+repo's `.shellcheckrc` and actionlint config still apply. If the file is
+invalid in any way (not a JSON object, another key, a wrong type or value), the
+defaults are used and every edit says so. A machine that sets
+`LIBRARIES_MISE_RUNTIMES` gets actionlint only if that list names it.
+
+Register it in `~/.claude/settings.json` after `sync_to_host.sh` has installed
+the script (until then, every edit reports the missing file):
+
+```json
+{"hooks": {"PostToolUse": [{"matcher": "Write|Edit", "hooks": [
+  {"type": "command", "command": "python3 \"$HOME/.claude/hooks/lint_on_edit.py\"", "timeout": 60}]}]}}
+```
+
+`sync_to_host.sh` warns while the hook is not registered.
 
 ### Parallel sessions with herdr (`hagent`)
 

@@ -67,7 +67,15 @@ jobs:
             -m unittest discover -s scripts/tests -p test_git_guard.py
           /tmp/cov/bin/coverage report --fail-under=80
 
-  # The guard hook runs on whatever python3 a machine has, and one it cannot
+      # claude/hooks/lint_on_edit.py: stubbed linters, plus real shellcheck
+      # and zsh when the runner has them.
+      - name: Run the lint hook tests
+        run: |
+          /tmp/cov/bin/coverage run --include=claude/hooks/lint_on_edit.py \
+            -m unittest discover -s scripts/tests -p test_lint_on_edit.py
+          /tmp/cov/bin/coverage report --fail-under=80
+
+  # The hooks run on whatever python3 a machine has, and a guard it cannot
   # start on would let every command through: check the oldest version it
   # supports, and macOS with both its own Python and the newer one on PATH.
   guard:
@@ -99,3 +107,9 @@ jobs:
         run: |
           "$PYTHON" --version
           "$PYTHON" -m unittest discover -s scripts/tests -p test_git_guard.py
+
+      - name: Run the lint hook tests
+        env:
+          PYTHON: ${{ matrix.python }}
+        run: |
+          "$PYTHON" -m unittest discover -s scripts/tests -p test_lint_on_edit.py

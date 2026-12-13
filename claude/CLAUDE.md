@@ -15,7 +15,7 @@
 
 - Do not stop to ask permission for routine, reversible actions (creating `.env` files, installing plugins, running formatters). Just do it and report what you did.
 - Ask about requirements and design intent (use AskUserQuestion for design choices such as auth/permission models). For execution details, pick a sensible default and state it.
-- Never hand a step back to the user as a "learn by doing" exercise unless they explicitly ask for that. The one exception is the ideal sketch in Design First.
+- Never hand a step back to the user as a "learn by doing" exercise unless they explicitly ask for that. The one exception is the ideal sketch in Design First. When they say they are learning something or will write it themselves, explain the mechanism first (what runs, why each fix costs what it does), then point to the files and functions instead of writing the code.
 
 ## Communication
 
@@ -74,7 +74,7 @@ User scope holds only cross-project rules. Anything specific to one repo belongs
 
 ## Self-Review Before Reporting
 
-After editing shell, Lua, TOML, or other config files: re-read the edited hunk in full, check for quoting/word-splitting issues, unbalanced braces, and multi-flag misuse, and run the file's linter or a syntax check (`bash -n`, `nvim --headless '+qa'`, `starship config`, etc.) before saying the task is done.
+After editing shell, Lua, TOML, or other config files: re-read the edited hunk in full, check for quoting/word-splitting issues, unbalanced braces, and multi-flag misuse, and run the file's linter or a syntax check (`bash -n`, `nvim --headless '+qa'`, `starship config`, etc.) before saying the task is done. Before calling a result clean, check which binary produced it (`command -v`; a version-manager shim with no version set only prints an error). Check which shell the Bash tool runs: in zsh an unquoted `$var` does not word-split, so pass lists as arrays. Stop processes by PID, never with a pattern `pkill`, which can match your own shell.
 
 ## Token Economy
 

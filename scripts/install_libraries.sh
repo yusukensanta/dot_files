@@ -32,7 +32,9 @@ LIBRARIES_STEPS="packages macos fonts mise tpm docker cargo neovim"
 # server) with it.
 # yq is the Go one (mikefarah) from mise: Debian/Ubuntu's apt `yq` is the
 # unrelated Python jq wrapper, so apt must not provide it.
-DEFAULT_MISE_RUNTIMES="go java node python ruby rust terraform sbt coursier poetry yq"
+# actionlint (and shellcheck from the packages step) are what the Claude Code
+# lint_on_edit hook runs; apt has no actionlint, so mise provides it everywhere.
+DEFAULT_MISE_RUNTIMES="go java node python ruby rust terraform sbt coursier poetry yq actionlint"
 # win32yank is a Windows executable fetched outside any package manager, so
 # the release is pinned and its archive checked. To bump it, change both.
 WIN32YANK_VERSION=v0.1.1
@@ -78,7 +80,7 @@ use_homebrew() {
 
 install_packages_darwin() {
   install_homebrew
-  brew install curl unzip git zsh fzf fd bat ripgrep tmux jq sqlite3 eza zoxide btop neovim
+  brew install curl unzip git zsh fzf fd bat ripgrep tmux jq sqlite3 eza zoxide btop neovim shellcheck
 }
 
 # Debian/Ubuntu install fd and bat under collision-avoiding names
@@ -140,6 +142,7 @@ install_packages_linux() {
     sqlite3 \
     xclip \
     neovim \
+    shellcheck \
     software-properties-common
 
   # Its own call: btop is missing from Debian 11 and Ubuntu 20.04, and one

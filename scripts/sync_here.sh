@@ -178,8 +178,9 @@ pull_claude_config() {
     for unit in hagent-clean.service hagent-clean.timer; do
         [[ -f "$unit_dir/$unit" ]] && sync_file "$unit_dir/$unit" "$REPO_DIR/claude/systemd/$unit"
     done
-    # Only our hook; other files in ~/.claude/hooks belong to other tools.
+    # Only our hooks; other files in ~/.claude/hooks belong to other tools.
     [[ -f "$claude_dir/hooks/git_guard.py" ]] && sync_file "$claude_dir/hooks/git_guard.py" "$REPO_DIR/claude/hooks/git_guard.py"
+    [[ -f "$claude_dir/hooks/lint_on_edit.py" ]] && sync_file "$claude_dir/hooks/lint_on_edit.py" "$REPO_DIR/claude/hooks/lint_on_edit.py"
     # The host copy's mode (often 777/600) must not leak into the repo.
     if ! $DRY_RUN; then
         [[ -f "$REPO_DIR/claude/CLAUDE.md" ]] && chmod 644 "$REPO_DIR/claude/CLAUDE.md"
@@ -189,6 +190,7 @@ pull_claude_config() {
         [[ -f "$REPO_DIR/claude/scripts/hagent.py" ]] && chmod 755 "$REPO_DIR/claude/scripts/hagent.py"
         [[ -f "$REPO_DIR/claude/skills/herdr-agents/SKILL.md" ]] && chmod 644 "$REPO_DIR/claude/skills/herdr-agents/SKILL.md"
         [[ -f "$REPO_DIR/claude/hooks/git_guard.py" ]] && chmod 755 "$REPO_DIR/claude/hooks/git_guard.py"
+        [[ -f "$REPO_DIR/claude/hooks/lint_on_edit.py" ]] && chmod 755 "$REPO_DIR/claude/hooks/lint_on_edit.py"
         for unit in hagent-clean.service hagent-clean.timer; do
             [[ -f "$REPO_DIR/claude/systemd/$unit" ]] && chmod 644 "$REPO_DIR/claude/systemd/$unit"
         done
