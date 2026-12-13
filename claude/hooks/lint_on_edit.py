@@ -21,6 +21,9 @@ from pathlib import Path
 from typing import FrozenSet, List, NamedTuple, Optional, TextIO
 
 TIMEOUT = 30  # seconds per linter run
+# The README registers the hook with a 60s timeout; a linter allowed longer
+# would be killed with the hook and its "not linted" note lost.
+MAX_TIMEOUT = 50
 MAX_OUTPUT = 4000  # characters of linter output passed back to Claude
 SH_SHELLS = {"sh", "bash", "dash", "ksh"}
 ENV_ARG_OPTIONS = {"-u", "--unset", "-C", "--chdir"}  # env options that take an argument
@@ -107,13 +110,14 @@ def load_config(path: Path) -> Config:
     skip = data.get("skip", [])
     also = data.get("shellcheck_also", [])
     timeout = data.get("timeout", TIMEOUT)
-    if not (isinstance(skip, list) and set(skip) <= LINTERS):
+    if not (isinstance(skip, list) and all(isinstance(n, str) and n in LINTERS for n in skip)):
         return Config(invalid=f"skip must list some of {sorted(LINTERS)}")
     if not (isinstance(also, list)
             and all(isinstance(c, str) and re.fullmatch(r"SC\d+", c) for c in also)):
         return Config(invalid='shellcheck_also must list codes such as "SC2046"')
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 600:
-        return Config(invalid="timeout must be a number of seconds from 1 to 600")
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) \
+            or not 1 <= timeout <= MAX_TIMEOUT:
+        return Config(invalid=f"timeout must be a number of seconds from 1 to {MAX_TIMEOUT}")
     return Config(frozenset(skip), frozenset(also), float(timeout))
 
 
@@ -177,7 +181,10 @@ def main(stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
         path = Path(event.get("cwd") or os.getcwd()) / path
     if not path.is_file():
         return 0
-    config = load_config(Path.home() / ".claude" / "lint-on-edit.json")
+    try:
+        config = load_config(Path.home() / ".claude" / "lint-on-edit.json")
+    except Exception as e:  # a settings bug must not turn linting off
+        config = Config(invalid=f"unusable ({e!r})")
     try:
         answer = lint(path, config)
     except Exception as e:  # never let a bug pass the file as clean

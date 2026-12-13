@@ -269,8 +269,12 @@ class MachineConfig(Base):
             '{"skp": []}': "unknown keys",
             '{"skip": ["eslint"]}': "skip must list",
             '{"skip": "actionlint"}': "skip must list",
+            '{"skip": [["actionlint"]]}': "skip must list",
+            '{"skip": [{}]}': "skip must list",
             '{"shellcheck_also": ["2046"]}': "shellcheck_also must list",
             '{"timeout": 0}': "timeout must be",
+            '{"timeout": 0.5}': "timeout must be",
+            '{"timeout": 51}': "timeout must be",
             '{"timeout": true}': "timeout must be",
             '{"timeout": "5"}': "timeout must be",
         }
@@ -318,6 +322,13 @@ class MachineConfig(Base):
         self.assertIn("not on PATH", ctx)
         self.assertIn("not a JSON object", ctx)
 
+    def test_unexpected_settings_error_still_lints(self):
+        self.stub("shellcheck")
+        with mock.patch.object(lint_on_edit, "load_config", side_effect=RecursionError("deep")):
+            rc, out = self.edit(self.file("a.sh"), STUB_RC="1")
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("unusable", out["hookSpecificOutput"]["additionalContext"])
+
     def test_invalid_file_warns_on_a_clean_or_unlinted_file(self):
         self.config("[]")
         rc, out = self.edit(self.file("notes.md"))
@@ -330,7 +341,8 @@ class RealLinters(Base):
 
     def hook(self, path: Path):
         proc = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True,
-                              input=json.dumps({"tool_input": {"file_path": str(path)}}))
+                              input=json.dumps({"tool_input": {"file_path": str(path)}}),
+                              env={**os.environ, "HOME": str(self.home)})
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout) if proc.stdout.strip() else None
 

@@ -324,9 +324,11 @@ synced):
 
 `skip` turns linters off (`shellcheck`, `zsh`, `actionlint`),
 `shellcheck_also` keeps more info or style codes, and `timeout` is seconds per
-run (default 30). Each repo's `.shellcheckrc` and actionlint config still
-apply. If the file is not valid JSON or has any other key, the defaults are
-used and every edit says so.
+run (1 to 50, default 30; keep it under the hook's own `timeout` above). Each
+repo's `.shellcheckrc` and actionlint config still apply. If the file is
+invalid in any way (not a JSON object, another key, a wrong type or value), the
+defaults are used and every edit says so. A machine that sets
+`LIBRARIES_MISE_RUNTIMES` gets actionlint only if that list names it.
 
 Register it in `~/.claude/settings.json` after `sync_to_host.sh` has installed
 the script (until then, every edit reports the missing file):
