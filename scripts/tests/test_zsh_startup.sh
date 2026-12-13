@@ -269,7 +269,7 @@ fi
 echo
 
 echo "--- interactive session: abbreviations typed for real, starship, fzf (real pty) ---"
-if python3 "$REPO_ROOT/scripts/tests/zsh_pty_check.py" "$WORKDIR/pty-results"; then
+if "$REPO_ROOT/claude/scripts/pyrun" "$REPO_ROOT/scripts/tests/zsh_pty_check.py" "$WORKDIR/pty-results"; then
     :
 else
     fail "pty interactive check reported at least one failure (see PASS/FAIL lines above)"

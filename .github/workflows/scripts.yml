@@ -22,6 +22,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # Every Python file here needs 3.14+ (see ruff.toml); pyrun and the
+      # tests below pick this one up as python3.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
       # zsh is used by a few checks (they skip themselves without it); the
       # rest normally ships with the runner image, listed so a change of
       # image can't quietly turn a check into a skip.
@@ -75,21 +81,44 @@ jobs:
             -m unittest discover -s scripts/tests -p test_lint_on_edit.py
           /tmp/cov/bin/coverage report --fail-under=80
 
-  # The hooks run on whatever python3 a machine has, and a guard it cannot
-  # start on would let every command through: check the oldest version it
-  # supports, and macOS with both its own Python and the newer one on PATH.
-  guard:
+  # Ruff with a py314 target (py39 for the hooks, which must still start on
+  # an older Python) and pyrun's own tests, which need no real Python.
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Ruff
+        run: |
+          python3 -m venv /tmp/ruff
+          /tmp/ruff/bin/pip install --quiet ruff==0.17.7
+          /tmp/ruff/bin/ruff check .
+
+      - name: Run the Python floor tests
+        run: bash scripts/tests/test_python_floor.sh
+
+  # Everything needs Python 3.14+, but a machine's python3 may be older
+  # (macOS ships 3.9 in /usr/bin). With one, the hooks must ask or report
+  # "not linted" rather than fail open, and every other script must stop with
+  # a clear message. The hooks themselves also run on macOS with 3.14.
+  floor:
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
             setup: "3.9"
-            python: python3
+            old: python3
           - os: macos-latest
-            python: /usr/bin/python3
+            old: /usr/bin/python3
           - os: macos-latest
-            python: python3
+            setup: "3.14"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,15 +130,18 @@ jobs:
         with:
           python-version: ${{ matrix.setup }}
 
-      - name: Run the git guard tests
+      - name: Refused on an older Python
+        if: matrix.old
         env:
-          PYTHON: ${{ matrix.python }}
+          OLD_PYTHON: ${{ matrix.old }}
+          REQUIRE_OLD_PYTHON: "1"
         run: |
-          "$PYTHON" --version
-          "$PYTHON" -m unittest discover -s scripts/tests -p test_git_guard.py
+          "$OLD_PYTHON" --version
+          bash scripts/tests/test_python_floor.sh
 
-      - name: Run the lint hook tests
-        env:
-          PYTHON: ${{ matrix.python }}
+      - name: Run the hook tests through pyrun
+        if: ${{ !matrix.old }}
         run: |
-          "$PYTHON" -m unittest discover -s scripts/tests -p test_lint_on_edit.py
+          claude/scripts/pyrun --version
+          claude/scripts/pyrun -m unittest discover -s scripts/tests -p test_git_guard.py
+          claude/scripts/pyrun -m unittest discover -s scripts/tests -p test_lint_on_edit.py

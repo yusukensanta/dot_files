@@ -1,0 +1,93 @@
+#!/bin/sh
+# pyrun [--hook EVENT] SCRIPT [ARGS...]: run SCRIPT with Python 3.14 or newer.
+#
+# Every Python file in this repo needs 3.14+, but the first python3 on PATH
+# may be older (macOS ships 3.9 in /usr/bin), and a Claude Code hook or a
+# systemd unit may not see the PATH of an interactive shell. pyrun looks, in
+# order, at:
+#   $DOTFILES_PYTHON (per machine; when set, nothing else is tried)
+#   python3, then python3.NN on PATH, newest first
+#   mise's shim and uv's python3.NN in ~/.local/bin, which a hook's PATH may lack
+# and runs the first one that is new enough.
+#
+# With none found, a hook must not fail open: --hook PreToolUse asks before a
+# command that names git, gh, glab or az (the ones git_guard judges), and
+# --hook PostToolUse tells Claude the file was not checked. Without --hook it
+# prints why and exits 1.
+#
+# POSIX sh on purpose: it has to run where no suitable Python exists.
+
+MIN_MINOR=14
+MAX_MINOR=30
+
+hook=""
+if [ "${1-}" = "--hook" ]; then
+    [ $# -ge 2 ] || { echo "pyrun: --hook needs an event name" >&2; exit 2; }
+    hook="$2"
+    shift 2
+fi
+if [ $# -eq 0 ]; then
+    echo "usage: pyrun [--hook EVENT] SCRIPT [ARGS...]" >&2
+    exit 2
+fi
+
+# new_enough PYTHON: PYTHON runs and is 3.MIN_MINOR or newer.
+new_enough() {
+    "$1" -c "import sys; sys.exit(sys.version_info < (3, $MIN_MINOR))" >/dev/null 2>&1
+}
+
+find_python() {
+    if [ -n "${DOTFILES_PYTHON-}" ]; then
+        new_enough "$DOTFILES_PYTHON" && { echo "$DOTFILES_PYTHON"; return 0; }
+        return 1
+    fi
+    if command -v python3 >/dev/null 2>&1 && new_enough python3; then
+        echo python3; return 0
+    fi
+    minor=$MAX_MINOR
+    while [ "$minor" -ge "$MIN_MINOR" ]; do
+        if command -v "python3.$minor" >/dev/null 2>&1 && new_enough "python3.$minor"; then
+            echo "python3.$minor"; return 0
+        fi
+        minor=$((minor - 1))
+    done
+    shim="${MISE_DATA_DIR:-${HOME-}/.local/share/mise}/shims/python3"
+    if [ -x "$shim" ] && new_enough "$shim"; then
+        echo "$shim"; return 0
+    fi
+    minor=$MAX_MINOR
+    while [ "$minor" -ge "$MIN_MINOR" ]; do
+        candidate="${HOME-}/.local/bin/python3.$minor"
+        if [ -x "$candidate" ] && new_enough "$candidate"; then
+            echo "$candidate"; return 0
+        fi
+        minor=$((minor - 1))
+    done
+    return 1
+}
+
+if python=$(find_python); then
+    exec "$python" "$@"
+fi
+
+name=$(basename -- "$1" .py | tr -cd 'A-Za-z0-9_.-')
+if [ -n "${DOTFILES_PYTHON-}" ]; then
+    why="DOTFILES_PYTHON ($DOTFILES_PYTHON) is not Python 3.$MIN_MINOR or newer"
+else
+    why="no Python 3.$MIN_MINOR or newer was found"
+fi
+why=$(printf '%s' "$why" | tr -d '"\\')
+case "$hook" in
+    PreToolUse)
+        # Only a command git_guard would judge is held; the rest pass.
+        if grep -Eq '(^|[^A-Za-z0-9_-])(git|gh|glab|az)([^A-Za-z0-9_-]|$)'; then
+            printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "%s: %s, so this command was not checked. Install one (mise use -g python@latest) or set DOTFILES_PYTHON."}}\n' "$name" "$why"
+        fi
+        exit 0 ;;
+    PostToolUse)
+        cat >/dev/null
+        printf '{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "%s: %s, so this file was not checked. Do not report it as checked."}}\n' "$name" "$why"
+        exit 0 ;;
+esac
+echo "pyrun: $name needs Python 3.$MIN_MINOR or newer: $why. Install one (mise use -g python@latest) or set DOTFILES_PYTHON." >&2
+exit 1

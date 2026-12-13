@@ -4,4 +4,5 @@ Description=Remove git worktrees that are no longer needed
 [Service]
 Type=oneshot
 Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/.local/bin/hagent clean --auto
+# pyrun finds a Python 3.14+ even when python3 on this PATH is older.
+ExecStart=%h/.claude/scripts/pyrun %h/.claude/scripts/hagent.py clean --auto

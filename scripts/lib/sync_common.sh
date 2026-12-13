@@ -229,7 +229,8 @@ detect_win_userprofile() {
 # skills/usage-tuning/SKILL.md; the per-machine paths they scan live in
 # ~/.claude/usage-tuning.json, which is not synced), hagent
 # (scripts/hagent.py, skills/herdr-agents/SKILL.md, and on Linux its units in
-# ~/.config/systemd/user; ~/.claude/hagent.json is not synced), the git guard
+# ~/.config/systemd/user; ~/.claude/hagent.json is not synced), pyrun
+# (scripts/pyrun, which runs every Python file with Python 3.14+), the git guard
 # hook (hooks/git_guard.py; ~/.claude/git-guard.json is not synced, nor is
 # ~/.claude/CLAUDE.local.md, which CLAUDE.md imports), the lint hook
 # (hooks/lint_on_edit.py; ~/.claude/lint-on-edit.json is not synced), and the

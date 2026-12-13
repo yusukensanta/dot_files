@@ -21,6 +21,7 @@ on:
       - 'scripts/lib/**'
       - 'scripts/tests/test_zsh_startup.sh'
       - 'scripts/tests/zsh_pty_check.py'
+      - 'claude/scripts/pyrun'
       - 'scripts/tests/test_abbr_expand.zsh'
       - '.github/workflows/zsh-macos.yml'
   pull_request:
@@ -33,6 +34,7 @@ on:
       - 'scripts/lib/**'
       - 'scripts/tests/test_zsh_startup.sh'
       - 'scripts/tests/zsh_pty_check.py'
+      - 'claude/scripts/pyrun'
       - 'scripts/tests/test_abbr_expand.zsh'
       - '.github/workflows/zsh-macos.yml'
   workflow_dispatch: {}
@@ -59,6 +61,11 @@ jobs:
           XDG_CONFIG_HOME: ${{ github.workspace }}/.config
           ZSH_TOOLS_SKIP: eza bat
         run: bash scripts/install_zsh_tools.sh
+
+      # The pty check needs Python 3.14+ (found by claude/scripts/pyrun).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
 
       - name: Run correctness + timing checks
         run: bash scripts/tests/test_zsh_startup.sh

@@ -5,6 +5,12 @@ HOME is a temp directory, PATH holds only `git` and the stub executables, and
 the process list is a fake /proc tree.
 """
 
+import sys
+
+if sys.version_info < (3, 14):
+    sys.exit(f"the hagent tests need Python 3.14 or newer, not {sys.version.split()[0]}; "
+             "run it with claude/scripts/pyrun")
+
 import contextlib
 import fcntl
 import importlib.util

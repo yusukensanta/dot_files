@@ -194,16 +194,25 @@ write_herdr_skill() {
 # warn_unless_hook_registered SETTINGS EVENT SCRIPT EFFECT SECTION: a hook does
 # nothing until an EVENT entry in SETTINGS runs SCRIPT.
 warn_unless_hook_registered() {
-    jq -e --arg event "$2" --arg script "$3" \
+    if jq -e --arg event "$2" --arg script "$3" \
         '[.hooks[$event][]?.hooks[]?.command // "" | contains($script)] | any' \
-        "$1" >/dev/null 2>&1 && return 0
+        "$1" >/dev/null 2>&1; then
+        # registered: it should go through pyrun, or an older python3 starts it
+        jq -e --arg event "$2" --arg script "$3" \
+            '[.hooks[$event][]?.hooks[]?.command // "" | select(contains($script)) | contains("pyrun")] | all' \
+            "$1" >/dev/null 2>&1 && return 0
+        echo ""
+        echo "⚠️  ${3%.py} is registered in $1 without claude/scripts/pyrun; with a"
+        echo "   python3 older than 3.14 it refuses to check. See \"$5\" in the README."
+        return 0
+    fi
     echo ""
     echo "⚠️  ${3%.py} is not registered in $1, so $4."
     echo "   See \"$5\" in the README."
 }
 
 # Claude Code user-scope config: CLAUDE.md, the statusline script, the
-# usage-tuning script and skill, hagent (script, command link, skill, Linux
+# usage-tuning script and skill, pyrun, hagent (script, command link, skill, Linux
 # units, herdr's own skill), the git guard and lint hooks, and the statusLine key of
 # settings.json (merged with jq — see "CLAUDE CODE" in lib/sync_common.sh; the
 # rest of settings.json is never touched).
@@ -220,6 +229,8 @@ sync_claude_config() {
     # per machine (~/.claude/hagent.json) and never synced. The timer is copied,
     # not enabled (see README).
     sync_file "$REPO_DIR/claude/scripts/hagent.py" "$claude_dir/scripts/hagent.py" "claude/scripts/hagent.py"
+    # Runs every Python file here (hooks, hagent's timer) with Python 3.14+.
+    sync_file "$REPO_DIR/claude/scripts/pyrun" "$claude_dir/scripts/pyrun" "claude/scripts/pyrun"
     sync_file "$REPO_DIR/claude/skills/herdr-agents/SKILL.md" "$claude_dir/skills/herdr-agents/SKILL.md" "claude/skills/herdr-agents/SKILL.md"
     link_command "$claude_dir/scripts/hagent.py" "$HOME/.local/bin/hagent" || FAILURES=$((FAILURES + 1))
     if [[ "$OS" == "Linux" ]]; then
@@ -241,6 +252,7 @@ sync_claude_config() {
         [[ -f "$claude_dir/scripts/usage_report.py" ]] && chmod 755 "$claude_dir/scripts/usage_report.py"
         [[ -f "$claude_dir/skills/usage-tuning/SKILL.md" ]] && chmod 644 "$claude_dir/skills/usage-tuning/SKILL.md"
         [[ -f "$claude_dir/scripts/hagent.py" ]] && chmod 755 "$claude_dir/scripts/hagent.py"
+        [[ -f "$claude_dir/scripts/pyrun" ]] && chmod 755 "$claude_dir/scripts/pyrun"
         [[ -f "$claude_dir/skills/herdr-agents/SKILL.md" ]] && chmod 644 "$claude_dir/skills/herdr-agents/SKILL.md"
         [[ -f "$claude_dir/hooks/git_guard.py" ]] && chmod 755 "$claude_dir/hooks/git_guard.py"
         [[ -f "$claude_dir/hooks/lint_on_edit.py" ]] && chmod 755 "$claude_dir/hooks/lint_on_edit.py"

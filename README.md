@@ -284,19 +284,42 @@ strings, every push asks and every repo counts as work.
 
 Register it in `~/.claude/settings.json`, only after `sync_to_host.sh` has
 installed the script (a registered but missing script blocks every shell
-command):
+command). `pyrun` runs it with Python 3.14+ (see "Python" below):
 
 ```json
 {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-  {"type": "command", "command": "python3 \"$HOME/.claude/hooks/git_guard.py\""}]}]}}
+  {"type": "command", "command": "\"$HOME/.claude/scripts/pyrun\" --hook PreToolUse \"$HOME/.claude/hooks/git_guard.py\""}]}]}}
 ```
 
-`sync_to_host.sh` warns while the hook is not registered.
+`sync_to_host.sh` warns while the hook is not registered, or is registered
+without `pyrun`.
 
 It reads command text, so it catches mistakes but is not a security boundary: a
 push run by another script, piped into a shell, run over SSH or sent with
 `curl` is not seen, nor are `gh` and `glab` aliases, `az devops invoke`, or
 anything done in a web page. Protect important branches on the server too.
+
+### Python
+
+Every Python file here needs Python 3.14 or newer and says so when started by
+an older one. `claude/scripts/pyrun` (synced to `~/.claude/scripts/pyrun`)
+finds one, because the first `python3` may be older (macOS ships 3.9 in
+`/usr/bin`) and hooks and systemd units do not see an interactive shell's
+`PATH`. It tries, in order:
+
+1. `DOTFILES_PYTHON` from the environment, if set (nothing else is tried; set it
+   per machine in the hook command or the shell)
+2. `python3`, then `python3.NN` on `PATH`, newest first
+3. mise's shim (`~/.local/share/mise/shims/python3`) and uv's
+   `~/.local/bin/python3.NN`
+
+`install_libraries.sh` installs a current Python with mise (the `python` entry
+of `LIBRARIES_MISE_RUNTIMES`); `uv python install 3.14` works as well. With
+none found, `pyrun --hook PreToolUse` asks before any `git`, `gh`, `glab` or
+`az` command and `--hook PostToolUse` reports the file as not checked, so a
+hook never fails open. The hooks keep 3.9-compatible syntax for the same
+reason: started directly by an old `python3`, they ask or report instead of
+crashing.
 
 ### Lint on edit (`lint_on_edit`)
 
@@ -335,7 +358,7 @@ the script (until then, every edit reports the missing file):
 
 ```json
 {"hooks": {"PostToolUse": [{"matcher": "Write|Edit", "hooks": [
-  {"type": "command", "command": "python3 \"$HOME/.claude/hooks/lint_on_edit.py\"", "timeout": 60}]}]}}
+  {"type": "command", "command": "\"$HOME/.claude/scripts/pyrun\" --hook PostToolUse \"$HOME/.claude/hooks/lint_on_edit.py\"", "timeout": 60}]}]}}
 ```
 
 `sync_to_host.sh` warns while the hook is not registered.
@@ -346,7 +369,7 @@ the script (until then, every edit reports the missing file):
 [herdr](https://herdr.dev), one per branch, and removes the git worktrees that
 are no longer needed. `sync_to_host.sh` copies it with its skill, links it as
 `~/.local/bin/hagent`, and writes herdr's own skill from `herdr --skill`.
-Needs Python 3.10+, git and, for pull request state, `gh`.
+Needs Python 3.14+ (see "Python" above), git and, for pull request state, `gh`.
 
 ```bash
 hagent start feat/x --task "..."   # worktree + herdr workspace + Claude agent

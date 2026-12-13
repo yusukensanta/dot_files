@@ -26,6 +26,7 @@ on:
       - 'scripts/tests/test_zsh_startup.sh'
       - 'scripts/tests/test_abbr_expand.zsh'
       - 'scripts/tests/zsh_pty_check.py'
+      - 'claude/scripts/pyrun'
       - '.github/workflows/zsh-linux.yml'
   pull_request:
     paths:
@@ -38,6 +39,7 @@ on:
       - 'scripts/tests/test_zsh_startup.sh'
       - 'scripts/tests/test_abbr_expand.zsh'
       - 'scripts/tests/zsh_pty_check.py'
+      - 'claude/scripts/pyrun'
       - '.github/workflows/zsh-linux.yml'
   workflow_dispatch: {}
 
@@ -89,8 +91,11 @@ jobs:
           gitleaks version
 
       # Needed by the test only (it types into a real pty), not by the shell.
-      - name: Install python3 for the pty check
-        run: apt-get install -y python3
+      # It needs Python 3.14+, which these images' apt does not have; uv puts
+      # python3.14 in ~/.local/bin, where claude/scripts/pyrun finds it.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install Python 3.14 for the pty check
+        run: uv python install 3.14
 
       - name: Run correctness + timing checks
         run: bash scripts/tests/test_zsh_startup.sh

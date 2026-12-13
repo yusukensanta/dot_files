@@ -1,0 +1,12 @@
+# Every Python file here needs Python 3.14+; claude/scripts/pyrun finds one.
+# The hooks must still parse and start on 3.9, so that on an older Python
+# they ask or report "not linted" instead of failing open.
+target-version = "py314"
+
+[per-file-target-version]
+"claude/hooks/*.py" = "py39"
+
+[lint]
+select = ["E9", "F", "UP", "B"]
+# UP036 would remove the version checks that give an older Python a clear stop.
+ignore = ["UP036"]

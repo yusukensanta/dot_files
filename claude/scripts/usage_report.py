@@ -4,6 +4,12 @@
 Usage: python3 -I usage_report.py [--days 7] [--out FILE]
 Cost weights (input-price units): input 1, cache write 1.25, cache read 0.1, output 5.
 """
+import sys
+
+if sys.version_info < (3, 14):
+    sys.exit(f"usage_report needs Python 3.14 or newer, not {sys.version.split()[0]}; "
+             "run it with claude/scripts/pyrun")
+
 import argparse, collections, datetime as dt, glob, json, os, statistics, sys
 
 CONFIG_PATH = os.environ.get("CLAUDE_USAGE_CONFIG", "~/.claude/usage-tuning.json")
@@ -108,7 +114,7 @@ def main():
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--out")
     a = ap.parse_args()
-    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=a.days)
+    cutoff = dt.datetime.now(dt.UTC) - dt.timedelta(days=a.days)
     sess, reads, mcp, skills = scan(cutoff)
     tot = sum(s["cost"] for s in sess) or 1
     L = [f"# Claude Code usage report ({dt.date.today()}, last {a.days} days)", "",
