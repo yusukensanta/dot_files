@@ -36,7 +36,10 @@ need_gitleaks() {
 # A GitHub token-shaped string, new on every run.
 fake_token() {
     local rand
-    rand="$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom 2>/dev/null | head -c 36 || true)"
+    # Bounded input: tr must end on its own. Reading /dev/urandom directly,
+    # it stops only on SIGPIPE, which GitHub's macOS runners ignore, so it
+    # spun forever there. 4 KiB holds ~990 such characters on average.
+    rand="$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' 2>/dev/null | head -c 36 || true)"
     printf 'ghp_%s' "$rand"
 }
 

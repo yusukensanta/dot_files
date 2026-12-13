@@ -31,7 +31,7 @@ set -uo pipefail
 # $1=path $2=seconds -> true if path exists and was modified within the
 # last $2 seconds.
 session_cache_is_newer_than() {
-  find "$1" -newermt "-$2 second" -print -quit 2>/dev/null | grep -q .
+  [ -n "$(find "$1" -newermt "-$2 second" -print -quit 2>/dev/null)" ]
 }
 
 # Where the session modules keep their cache files. Under the user's own
