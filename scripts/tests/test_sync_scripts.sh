@@ -938,7 +938,7 @@ test_shellcheck_clean() {
     local desc="shellcheck reports no warnings or errors across the repo's bash scripts"
     if ! command -v shellcheck >/dev/null 2>&1; then ok "$desc (skipped: shellcheck not installed)"; return; fi
     local root="$SCRIPTS_DIR/.." out
-    if out="$(cd "$root" && shellcheck -S warning scripts/*.sh scripts/lib/*.sh scripts/tests/*.sh claude/*.sh .config/starship/*.sh .config/starship/lib/*.sh .config/git/hooks/* 2>&1)"; then
+    if out="$(cd "$root" && shellcheck -S warning scripts/*.sh scripts/lib/*.sh scripts/tests/*.sh claude/*.sh claude/scripts/pyrun .config/starship/*.sh .config/starship/lib/*.sh .config/git/hooks/* 2>&1)"; then
         ok "$desc"
     else
         fail "$desc"; echo "$out" | head -20
@@ -1216,6 +1216,7 @@ test_claude_hagent_sync() {
     out="$(push "$home" "$bin:$clean_path" Linux)"
     [[ "$out" == "0" ]] || { good=false; echo "    Linux sync reported failures: $out"; }
     cmp -s "$repo/claude/scripts/hagent.py" "$home/.claude/scripts/hagent.py" && [[ "$(fmode "$home/.claude/scripts/hagent.py")" == "755" ]] || { good=false; echo "    hagent.py missing or not 755"; }
+    cmp -s "$repo/claude/scripts/pyrun" "$home/.claude/scripts/pyrun" && [[ "$(fmode "$home/.claude/scripts/pyrun")" == "755" ]] || { good=false; echo "    pyrun missing or not 755"; }
     [[ -L "$home/.local/bin/hagent" && "$(readlink "$home/.local/bin/hagent")" == "$home/.claude/scripts/hagent.py" ]] || { good=false; echo "    ~/.local/bin/hagent is not a link to the script"; }
     cmp -s "$repo/claude/skills/herdr-agents/SKILL.md" "$home/$skill" && [[ "$(fmode "$home/$skill")" == "644" ]] || { good=false; echo "    herdr-agents skill missing or not 644"; }
     cmp -s "$repo/claude/systemd/hagent-clean.service" "$home/$units/hagent-clean.service" && cmp -s "$repo/claude/systemd/hagent-clean.timer" "$home/$units/hagent-clean.timer" || { good=false; echo "    systemd units missing"; }
@@ -1241,7 +1242,7 @@ test_claude_hagent_sync() {
 
     home="$work/linux"
     local repo2="$work/repo2"; cp -R "$repo" "$repo2"
-    for d in .claude/scripts/hagent.py "$skill" "$units/hagent-clean.service" "$units/hagent-clean.timer" .claude/skills/herdr/SKILL.md; do
+    for d in .claude/scripts/hagent.py .claude/scripts/pyrun "$skill" "$units/hagent-clean.service" "$units/hagent-clean.timer" .claude/skills/herdr/SKILL.md; do
         echo "# edited on host" >> "$home/$d"; chmod 600 "$home/$d"
     done
     echo '{"roots":["/personal/path"]}' > "$home/.claude/hagent.json"
@@ -1255,10 +1256,10 @@ test_claude_hagent_sync() {
         echo "$FAILURES"
     )"
     [[ "$out" == "0" ]] || { good=false; echo "    sync_here reported failures: $out"; }
-    for d in scripts/hagent.py skills/herdr-agents/SKILL.md systemd/hagent-clean.service systemd/hagent-clean.timer; do
+    for d in scripts/hagent.py scripts/pyrun skills/herdr-agents/SKILL.md systemd/hagent-clean.service systemd/hagent-clean.timer; do
         grep -q '# edited on host' "$repo2/claude/$d" || { good=false; echo "    claude/$d not pulled"; }
     done
-    [[ "$(fmode "$repo2/claude/scripts/hagent.py")" == "755" && "$(fmode "$repo2/claude/skills/herdr-agents/SKILL.md")" == "644" && "$(fmode "$repo2/claude/systemd/hagent-clean.timer")" == "644" ]] || { good=false; echo "    repo modes leaked from host"; }
+    [[ "$(fmode "$repo2/claude/scripts/hagent.py")" == "755" && "$(fmode "$repo2/claude/scripts/pyrun")" == "755" && "$(fmode "$repo2/claude/skills/herdr-agents/SKILL.md")" == "644" && "$(fmode "$repo2/claude/systemd/hagent-clean.timer")" == "644" ]] || { good=false; echo "    repo modes leaked from host"; }
     [[ ! -e "$repo2/claude/skills/herdr" ]] && ! grep -rq '/personal/path' "$repo2/claude" || { good=false; echo "    herdr skill or hagent.json leaked into repo"; }
     unset -f push
     rm -rf "$work"
@@ -1360,6 +1361,12 @@ test_claude_work_machine_sync() {
     out="$(push claude-md)"
     [[ "$out" != *"lint_on_edit is not registered"* && "$out" == *"git_guard is not registered"* ]] \
         || { good=false; echo "    registration checks mixed up the hooks or events"; }
+    [[ "$out" == *"lint_on_edit is registered in $home/.claude/settings.json without claude/scripts/pyrun"* ]] \
+        || { good=false; echo "    no warning for a hook registered without pyrun"; }
+    echo '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"\"$HOME/.claude/scripts/pyrun\" --hook PreToolUse \"$HOME/.claude/hooks/git_guard.py\""}]}],"PostToolUse":[{"matcher":"Write|Edit","hooks":[{"type":"command","command":"\"$HOME/.claude/scripts/pyrun\" --hook PostToolUse \"$HOME/.claude/hooks/lint_on_edit.py\""}]}]}}' \
+        > "$home/.claude/settings.json"
+    out="$(push claude-md)"
+    [[ "$out" != *"git_guard is"* && "$out" != *"lint_on_edit is"* ]] || { good=false; echo "    warned about hooks registered through pyrun: $out"; }
     (cd "$SCRIPTS_DIR" && HOME="$home" SYNC_SKIP=claude-md bash ./sync_to_host.sh --yes --dry-run >/dev/null 2>&1) \
         || { good=false; echo "    claude-md is not an accepted SYNC_SKIP name"; }
 
@@ -1451,7 +1458,7 @@ test_claude_repo_files_publishable() {
     local desc="claude/ files exist, are not gitignored, contain no obvious secrets, and the fragment holds only statusLine"
     local root="$SCRIPTS_DIR/.." good=true f
     for f in CLAUDE.md statusline-command.sh statusline.json scripts/usage_report.py skills/usage-tuning/SKILL.md \
-        scripts/hagent.py skills/herdr-agents/SKILL.md systemd/hagent-clean.service systemd/hagent-clean.timer \
+        scripts/hagent.py scripts/pyrun skills/herdr-agents/SKILL.md systemd/hagent-clean.service systemd/hagent-clean.timer \
         hooks/git_guard.py hooks/lint_on_edit.py; do
         [[ -s "$root/claude/$f" ]] || { good=false; echo "    missing claude/$f"; continue; }
         if git -C "$root" rev-parse --git-dir >/dev/null 2>&1 && git -C "$root" check-ignore -q "claude/$f"; then good=false; echo "    claude/$f is gitignored"; fi
@@ -1466,7 +1473,7 @@ test_claude_repo_files_publishable() {
     if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
         [[ -s "$root/CLAUDE.md" ]] && ! git -C "$root" check-ignore -q CLAUDE.md || { good=false; echo "    project CLAUDE.md missing or gitignored"; }
     fi
-    [[ -x "$root/claude/hooks/git_guard.py" && -x "$root/claude/hooks/lint_on_edit.py" ]] || { good=false; echo "    a hook is not executable"; }
+    [[ -x "$root/claude/hooks/git_guard.py" && -x "$root/claude/hooks/lint_on_edit.py" && -x "$root/claude/scripts/pyrun" ]] || { good=false; echo "    a hook or pyrun is not executable"; }
     ! grep -qE '/mnt/c/Users/[A-Za-z0-9_.-]+/|/home/[a-z][a-z0-9_-]+/' "$root/claude/scripts/hagent.py" "$root/claude/skills/herdr-agents/SKILL.md" \
         "$root/claude/hooks/git_guard.py" "$root/claude/hooks/lint_on_edit.py" || { good=false; echo "    personal-looking absolute path in hagent or hook files"; }
     if $good; then ok "$desc"; else fail "$desc"; fi
@@ -1476,8 +1483,8 @@ test_claude_usage_report_runs_without_config() {
     local desc="claude/scripts/usage_report.py needs no personal paths: with no config and an empty HOME it exits 0 and scans only the local ~/.claude"
     local root="$SCRIPTS_DIR/.." work out good=true
     work="$(mktemp -d)"; mkdir -p "$work/.claude/projects"
-    if ! command -v python3 >/dev/null 2>&1; then ok "$desc (skipped: python3 not found)"; rm -rf "$work"; return; fi
-    out="$(HOME="$work" python3 -I "$root/claude/scripts/usage_report.py" --days 1 2>&1)" || { good=false; echo "    script failed: $out"; }
+    if ! "$root/claude/scripts/pyrun" -c '' >/dev/null 2>&1; then ok "$desc (skipped: no Python 3.14+)"; rm -rf "$work"; return; fi
+    out="$(HOME="$work" "$root/claude/scripts/pyrun" -I "$root/claude/scripts/usage_report.py" --days 1 2>&1)" || { good=false; echo "    script failed: $out"; }
     grep -q -- '- LOCAL: ' <<<"$out" || { good=false; echo "    expected a single LOCAL source"; }
     ! grep -rqE '/mnt/c/Users/[A-Za-z0-9_.-]+/|/home/[a-z][a-z0-9_-]+/' "$root/claude/scripts/usage_report.py" "$root/claude/skills/usage-tuning/SKILL.md" \
         || { good=false; echo "    personal-looking absolute path in usage-tuning files"; }

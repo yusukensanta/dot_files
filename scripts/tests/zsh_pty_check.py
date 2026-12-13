@@ -27,6 +27,12 @@ not set here — see test_zsh_startup.sh.
 Usage: zsh_pty_check.py <results_file>
 Prints one PASS:/FAIL: line per check; exits 0 only if all passed.
 """
+import sys
+
+if sys.version_info < (3, 14):
+    sys.exit(f"zsh_pty_check needs Python 3.14 or newer, not {sys.version.split()[0]}; "
+             "run it with claude/scripts/pyrun")
+
 import os
 import pty
 import re

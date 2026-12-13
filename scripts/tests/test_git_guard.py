@@ -3,6 +3,12 @@
 
 from __future__ import annotations
 
+import sys
+
+if sys.version_info < (3, 14):
+    sys.exit(f"the git_guard tests need Python 3.14 or newer, not {sys.version.split()[0]}; "
+             "run it with claude/scripts/pyrun")
+
 import importlib.util
 import io
 import json
@@ -493,6 +499,14 @@ class EntryPoint(GuardCase):
             for command in ("git push", "gh pr merge 1"):
                 output = self.run_main(self.event(command))
                 self.assertEqual(output["permissionDecision"], "ask", command)
+            self.assertIsNone(self.run_main(self.event("ls")))
+
+    def test_main_asks_on_an_older_python(self):
+        with mock.patch.object(git_guard.sys, "version_info", (3, 9, 6)):
+            output = self.run_main(self.event("git status"))
+            self.assertEqual(output["permissionDecision"], "ask")
+            self.assertIn("older than 3.14", output["permissionDecisionReason"])
+            self.assertIn("pyrun", output["permissionDecisionReason"])
             self.assertIsNone(self.run_main(self.event("ls")))
 
     def test_main_asks_when_git_times_out(self):

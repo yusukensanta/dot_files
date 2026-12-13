@@ -3,6 +3,12 @@
 
 from __future__ import annotations
 
+import sys
+
+if sys.version_info < (3, 14):
+    sys.exit(f"the lint_on_edit tests need Python 3.14 or newer, not {sys.version.split()[0]}; "
+             "run it with claude/scripts/pyrun")
+
 import importlib.util
 import io
 import json
@@ -243,6 +249,14 @@ class HookAnswers(Base):
         with mock.patch.object(lint_on_edit.subprocess, "run", side_effect=OSError("exec format error")):
             rc, out = self.edit(self.file("a.sh"))
         self.assertIn("exec format error", out["hookSpecificOutput"]["additionalContext"])
+
+    def test_older_python_is_a_note(self):
+        self.stub("shellcheck")
+        with mock.patch.object(lint_on_edit.sys, "version_info", (3, 9, 6)):
+            rc, out = self.edit(self.file("a.sh"), STUB_RC="1")
+        self.assertEqual(rc, 0)
+        self.assertIn("older than 3.14", out["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("decision", out)
 
     def test_unreadable_input_fails_without_output(self):
         for payload in ("not json", "{}", '{"tool_input": null}', "[]"):

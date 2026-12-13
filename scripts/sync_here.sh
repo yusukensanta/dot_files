@@ -174,6 +174,7 @@ pull_claude_config() {
     [[ -f "$claude_dir/skills/usage-tuning/SKILL.md" ]] && sync_file "$claude_dir/skills/usage-tuning/SKILL.md" "$REPO_DIR/claude/skills/usage-tuning/SKILL.md"
     # hagent. herdr's own skill is generated on the host and is not pulled.
     [[ -f "$claude_dir/scripts/hagent.py" ]] && sync_file "$claude_dir/scripts/hagent.py" "$REPO_DIR/claude/scripts/hagent.py"
+    [[ -f "$claude_dir/scripts/pyrun" ]] && sync_file "$claude_dir/scripts/pyrun" "$REPO_DIR/claude/scripts/pyrun"
     [[ -f "$claude_dir/skills/herdr-agents/SKILL.md" ]] && sync_file "$claude_dir/skills/herdr-agents/SKILL.md" "$REPO_DIR/claude/skills/herdr-agents/SKILL.md"
     for unit in hagent-clean.service hagent-clean.timer; do
         [[ -f "$unit_dir/$unit" ]] && sync_file "$unit_dir/$unit" "$REPO_DIR/claude/systemd/$unit"
@@ -188,6 +189,7 @@ pull_claude_config() {
         [[ -f "$REPO_DIR/claude/scripts/usage_report.py" ]] && chmod 755 "$REPO_DIR/claude/scripts/usage_report.py"
         [[ -f "$REPO_DIR/claude/skills/usage-tuning/SKILL.md" ]] && chmod 644 "$REPO_DIR/claude/skills/usage-tuning/SKILL.md"
         [[ -f "$REPO_DIR/claude/scripts/hagent.py" ]] && chmod 755 "$REPO_DIR/claude/scripts/hagent.py"
+        [[ -f "$REPO_DIR/claude/scripts/pyrun" ]] && chmod 755 "$REPO_DIR/claude/scripts/pyrun"
         [[ -f "$REPO_DIR/claude/skills/herdr-agents/SKILL.md" ]] && chmod 644 "$REPO_DIR/claude/skills/herdr-agents/SKILL.md"
         [[ -f "$REPO_DIR/claude/hooks/git_guard.py" ]] && chmod 755 "$REPO_DIR/claude/hooks/git_guard.py"
         [[ -f "$REPO_DIR/claude/hooks/lint_on_edit.py" ]] && chmod 755 "$REPO_DIR/claude/hooks/lint_on_edit.py"

@@ -9,6 +9,12 @@ yes, and when something cannot be checked, nothing is removed.
 
 from __future__ import annotations
 
+import sys
+
+if sys.version_info < (3, 14):
+    sys.exit(f"hagent needs Python 3.14 or newer, not {sys.version.split()[0]}; "
+             "run it with claude/scripts/pyrun")
+
 import argparse
 import hashlib
 import json
@@ -20,7 +26,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 try:
@@ -523,7 +529,7 @@ def find_orphans(repos: list[Path], herdr_dir: Path) -> list[Item]:
 def log_event(event: dict) -> None:
     path = state_dir() / "clean.log"
     path.parent.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    stamp = datetime.now(UTC).isoformat(timespec="seconds")
     with path.open("a") as log:
         log.write(json.dumps({"time": stamp, **event}) + "\n")
 

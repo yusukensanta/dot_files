@@ -5,7 +5,9 @@ It reads the text of a Bash command, so it catches mistakes; it is not a
 security boundary. Anything about a push it cannot work out is put to the user.
 """
 
-# Must run on Python 3.9: a hook that fails to start lets every command through.
+# Needs Python 3.14+ (run it through claude/scripts/pyrun), but must still parse
+# and start on 3.9: on an older Python, main() asks instead of failing open,
+# and a hook that fails to start lets every command through.
 from __future__ import annotations
 
 import json
@@ -820,7 +822,10 @@ class Shell:
         return shell.judge_git([Word(o) for o in options] + expanded + args, directory)
 
 
-def evaluate(command: str, cwd: str, config: Config = Config()) -> Verdict | None:
+DEFAULT_CONFIG = Config()
+
+
+def evaluate(command: str, cwd: str, config: Config = DEFAULT_CONFIG) -> Verdict | None:
     """The strictest verdict on any part of `command`, or None for no opinion."""
     try:
         found = Shell(cwd, config).run(parse(command))
@@ -835,6 +840,13 @@ def evaluate(command: str, cwd: str, config: Config = Config()) -> Verdict | Non
     return None
 
 
+MIN_PYTHON = (3, 14)
+
+
+class OldPython(Exception):
+    pass
+
+
 def main(stdin: TextIO, stdout: TextIO) -> int:
     command = ""
     try:
@@ -842,12 +854,16 @@ def main(stdin: TextIO, stdout: TextIO) -> int:
         if not isinstance(event, dict) or event.get("tool_name") != "Bash":
             return 0
         command = str(event["tool_input"]["command"])
+        if sys.version_info < MIN_PYTHON:
+            raise OldPython(f"Python {sys.version.split()[0]} is older than 3.14; "
+                               "register the hook through ~/.claude/scripts/pyrun")
         config = load_config(Path.home() / ".claude" / "git-guard.json")
         verdict = evaluate(command, event.get("cwd") or os.getcwd(), config)
     except Exception as error:  # a crash would silently allow the command
         verdict = None
         if MENTIONS_TOOL.search(command):
-            verdict = ask(f"could not check this command ({type(error).__name__})")
+            detail = str(error) if isinstance(error, OldPython) else type(error).__name__
+            verdict = ask(f"could not check this command ({detail})")
     if verdict:
         json.dump({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",

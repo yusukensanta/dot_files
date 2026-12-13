@@ -8,7 +8,9 @@ comes back as a note, so it is never reported as clean. Other files, and files
 that pass, produce no output.
 """
 
-# Kept to Python 3.9 like git_guard.py, so one python3 runs both hooks.
+# Needs Python 3.14+ (run it through claude/scripts/pyrun), but must still parse
+# and start on 3.9, so that on an older Python main() reports "not linted"
+# instead of crashing.
 from __future__ import annotations
 
 import json
@@ -18,7 +20,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import FrozenSet, List, NamedTuple, Optional, TextIO
+from typing import NamedTuple, TextIO
 
 TIMEOUT = 30  # seconds per linter run
 # The README registers the hook with a 60s timeout; a linter allowed longer
@@ -36,7 +38,7 @@ SHELLCHECK_ALSO = {"SC2086"}
 SHELLCHECK_LINE = re.compile(r":\d+:\d+: (error|warning|note|style): .*\[(SC\d+)\]$")
 
 
-def interpreter(path: Path) -> Optional[str]:
+def interpreter(path: Path) -> str | None:
     """The shebang's interpreter name (`bash` for `#!/usr/bin/env -S bash -e`)."""
     try:
         with path.open("rb") as f:
@@ -58,7 +60,7 @@ def interpreter(path: Path) -> Optional[str]:
     return os.path.basename(words[0]) if words else None
 
 
-def linter_for(path: Path) -> Optional[List[str]]:
+def linter_for(path: Path) -> list[str] | None:
     """The command that lints PATH, or None when no linter applies."""
     if path.suffix in (".yml", ".yaml") and path.parent.name == "workflows" \
             and path.parent.parent.name == ".github":
@@ -83,8 +85,8 @@ def linter_for(path: Path) -> Optional[List[str]]:
 class Config(NamedTuple):
     """Per-machine settings from ~/.claude/lint-on-edit.json (never synced)."""
 
-    skip: FrozenSet[str] = frozenset()  # linters not to run: shellcheck, zsh, actionlint
-    shellcheck_also: FrozenSet[str] = frozenset()  # more codes kept on top of SHELLCHECK_ALSO
+    skip: frozenset[str] = frozenset()  # linters not to run: shellcheck, zsh, actionlint
+    shellcheck_also: frozenset[str] = frozenset()  # more codes kept on top of SHELLCHECK_ALSO
     timeout: float = TIMEOUT
     invalid: str = ""  # why the file was not used, when it was not
 
@@ -121,7 +123,7 @@ def load_config(path: Path) -> Config:
     return Config(frozenset(skip), frozenset(also), float(timeout))
 
 
-def shellcheck_kept(output: str, also: FrozenSet[str] = frozenset()) -> str:
+def shellcheck_kept(output: str, also: frozenset[str] = frozenset()) -> str:
     """The lines of shellcheck's gcc output worth blocking on."""
     kept = []
     for line in output.splitlines():
@@ -135,7 +137,10 @@ def note(text: str) -> dict:
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}
 
 
-def lint(path: Path, config: Config = Config()) -> Optional[dict]:
+DEFAULT_CONFIG = Config()
+
+
+def lint(path: Path, config: Config = DEFAULT_CONFIG) -> dict | None:
     """Run the linter for PATH; return the hook's JSON answer, or None for silence."""
     cmd = linter_for(path)
     if cmd is None or cmd[0] in config.skip:
@@ -169,7 +174,16 @@ def lint(path: Path, config: Config = Config()) -> Optional[dict]:
                       f"Fix these before reporting the change as done:\n{output}"}
 
 
+MIN_PYTHON = (3, 14)
+
+
 def main(stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
+    if sys.version_info < MIN_PYTHON:
+        stdin.read()
+        json.dump(note(f"lint_on_edit: Python {sys.version.split()[0]} is older than 3.14, so the "
+                       "file was not linted. Register the hook through ~/.claude/scripts/pyrun."), stdout)
+        stdout.write("\n")
+        return 0
     try:
         event = json.load(stdin)
         raw = event["tool_input"]["file_path"]
