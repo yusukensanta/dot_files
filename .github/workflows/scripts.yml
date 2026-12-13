@@ -81,6 +81,42 @@ jobs:
             -m unittest discover -s scripts/tests -p test_lint_on_edit.py
           /tmp/cov/bin/coverage report --fail-under=80
 
+  # A work Mac runs the same scripts with macOS's /bin/bash 3.2 and BSD tools
+  # (openrsync as /usr/bin/rsync on macOS 15+), so the suite runs there too,
+  # with every `bash` on PATH being /bin/bash.
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install test dependencies
+        run: brew install shellcheck
+
+      - name: Use /bin/bash (3.2) as bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bash32"
+          ln -s /bin/bash "$RUNNER_TEMP/bash32/bash"
+          echo "$RUNNER_TEMP/bash32" >> "$GITHUB_PATH"
+
+      - name: Versions
+        run: |
+          bash --version | head -1
+          command -v rsync && { rsync --version 2>&1 | head -1 || true; }
+          shellcheck --version | sed -n 2p
+          jq --version
+
+      - name: Run the script tests
+        run: bash scripts/tests/test_sync_scripts.sh
+
+      - name: Run the git hooks tests
+        run: |
+          bash -c 'source scripts/install_zsh_tools.sh && install_gitleaks_release'
+          export PATH="$HOME/.local/bin:$PATH"
+          gitleaks version
+          REQUIRE_GITLEAKS=1 bash scripts/tests/test_git_hooks.sh
+
   # Ruff with a py314 target (py39 for the hooks, which must still start on
   # an older Python) and pyrun's own tests, which need no real Python.
   python:
