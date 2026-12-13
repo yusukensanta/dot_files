@@ -27,6 +27,11 @@ source "$SCRIPT_DIR/lib/local_settings.sh"
 
 have() { command -v "$1" &>/dev/null; }
 
+# macOS has shasum but no sha256sum (unless GNU coreutils is on PATH).
+sha256_of() {
+  if have sha256sum; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
+
 LIBRARIES_STEPS="packages macos fonts mise tpm docker cargo neovim"
 # coursier: nvim-metals installs and updates Metals (the Scala language
 # server) with it.
@@ -110,7 +115,7 @@ install_win32yank() {
   zip="$work/win32yank.zip"
   if curl -fsSL -o "$zip" \
       "https://github.com/equalsraf/win32yank/releases/download/${WIN32YANK_VERSION}/win32yank-x64.zip"; then
-    got="$(sha256sum "$zip" | cut -d' ' -f1)"
+    got="$(sha256_of "$zip")"
     if [[ "$got" == "$WIN32YANK_SHA256" ]]; then
       mkdir -p "$HOME/.local/bin"
       unzip -p "$zip" win32yank.exe > "$HOME/.local/bin/win32yank.exe"
@@ -234,16 +239,18 @@ install_font_archive() {
     echo "error: could not download $url" >&2
     rm -rf "$work"; return 1
   fi
-  got="$(sha256sum "$archive" | cut -d' ' -f1)"
+  got="$(sha256_of "$archive")"
   if [[ "$got" != "$want" ]]; then
     echo "error: $preset font checksum mismatch (expected $want, got $got); not installed" >&2
     rm -rf "$work"; return 1
   fi
   mkdir -p "$work/x" "$dest"
-  # Only the preset's files: the Moralerspace zip holds five families.
+  # Only the preset's files: the Moralerspace zip holds five families. The
+  # tar archive is unpacked whole: member wildcards need GNU tar's
+  # --wildcards, which bsdtar (macOS, some Linux) rejects.
   for file in $(font_files "$preset"); do members+=("*$file"); done
   case "$archive" in
-    *.tar.xz) tar -xJf "$archive" -C "$work/x" --wildcards "${members[@]}" ;;
+    *.tar.xz) tar -xJf "$archive" -C "$work/x" ;;
     *.zip) unzip -q -o "$archive" "${members[@]}" -d "$work/x" ;;
   esac
   for file in $(font_files "$preset"); do
@@ -376,7 +383,7 @@ install_docker_linux() {
   # $ID (ubuntu/debian) from /etc/os-release: Docker publishes separate
   # apt repos per distro, not just per codename.
   # shellcheck disable=SC1091
-  . /etc/os-release
+  if [[ -r /etc/os-release ]]; then . /etc/os-release; fi
   local docker_repo_os="${ID:-ubuntu}"
   curl -fsSL "https://download.docker.com/linux/${docker_repo_os}/gpg" | sudo gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/${docker_repo_os} $(lsb_release -cs) stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null

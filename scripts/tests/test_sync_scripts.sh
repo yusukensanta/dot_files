@@ -29,6 +29,8 @@ FAIL=0
 
 ok() { echo "  ok - $1"; PASS=$((PASS + 1)); }
 fail() { echo "  FAIL - $1"; FAIL=$((FAIL + 1)); }
+# macOS has shasum but no sha256sum (unless GNU coreutils is on PATH).
+sha256_of() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
 # A fake `rsync` that behaves like real openrsync: with --backup and
 # --backup-dir both present it does nothing (no delete, no backup, exit 0);
@@ -153,8 +155,11 @@ test_backup_opts_still_set_under_gnu_rsync() {
         source ./sync_to_host.sh --yes >/dev/null
         # shellcheck disable=SC2034  # read by backup_opts_for, sourced above
         BACKUP_ROOT="$work/backup"
+        # As if rsync were GNU's (macOS ships openrsync).
+        # shellcheck disable=SC2034  # read by backup_opts_for
+        RSYNC_IS_OPENRSYNC=false
         backup_opts_for "x"
-        echo "${BACKUP_OPTS[*]}"
+        echo "${BACKUP_OPTS[*]+"${BACKUP_OPTS[*]}"}"
     )"
 
     if [[ "$result" == "--backup --backup-dir=$work/backup/x --delete-after" ]]; then
@@ -403,8 +408,8 @@ test_starship_first_render_shows_everything() {
     # Background refresh fills the cache; the next render shows real values.
     wait_for_file "$home/.cache/starship-session/aws-dev.cache" || { good=false; echo "    aws cache never appeared"; }
     wait_for_file "$home/.cache/starship-session/gcloud.cache" || { good=false; echo "    gcloud cache never appeared"; }
-    "${e[@]}" "$d/aws_session.sh" 2>/dev/null | grep -q 'dev .*H' || { good=false; echo "    aws real value missing after refresh"; }
-    "${e[@]}" "$d/gcloud_session.sh" 2>/dev/null | grep -q 'myproj' || { good=false; echo "    gcloud real value missing after refresh"; }
+    grep -q 'dev .*H' <<< "$("${e[@]}" "$d/aws_session.sh" 2>/dev/null)" || { good=false; echo "    aws real value missing after refresh"; }
+    grep -q 'myproj' <<< "$("${e[@]}" "$d/gcloud_session.sh" 2>/dev/null)" || { good=false; echo "    gcloud real value missing after refresh"; }
     sleep 0.3  # let any in-flight refresh release its lock before cleanup
     rm -rf "$root"
     if $good; then ok "$desc"; else fail "$desc"; fi
@@ -668,7 +673,7 @@ test_install_zsh_tools_machine_local_settings() {
     out="$(run_install_script_stubbed "$script" "brew curl cargo zsh sheldon starship" ONLY_STUBS=1 DOTFILES_INSTALL_LOCAL="$cfg/dot_files/install.local.sh" ZSH_TOOLS_SKIP="bat")"
     [[ "$out" == *"brew install eza"* && "$out" != *"brew install bat"* && "$out" == *"brew install work-only-tool"* ]] || { good=false; echo "    env over file: $out"; }
     # no file at all is fine, and the file is never looked for inside the repo
-    ! git -C "$SCRIPTS_DIR/.." ls-files | grep -q 'install\.local\.sh' || { good=false; echo "    install.local.sh must stay untracked"; }
+    ! grep -q 'install\.local\.sh' <<< "$(git -C "$SCRIPTS_DIR/.." ls-files)" || { good=false; echo "    install.local.sh must stay untracked"; }
     rm -rf "$cfg"
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
@@ -866,7 +871,7 @@ test_install_win32yank_verifies_checksum() {
     local script="$SCRIPTS_DIR/install_libraries.sh" good=true fixture out want
     fixture="$(mktemp -d)"
     printf 'archive' > "$fixture/payload"
-    want="$(sha256sum "$fixture/payload" | cut -d' ' -f1)"
+    want="$(sha256_of "$fixture/payload")"
     # Not named `work`: bash scoping is dynamic, so install_win32yank's local
     # of that name would shadow it inside the stubs.
     # $1=expected checksum; prints the function's output, then its exit status
@@ -905,7 +910,7 @@ test_workflows_least_privilege_and_pinned() {
     local dir="$SCRIPTS_DIR/../.github" good=true f line
     local pinned='uses: [^@]+@[0-9a-f]{40} # v[0-9]'
     for f in "$dir"/workflows/*.yml; do
-        grep -A1 '^permissions:$' "$f" | grep -q '^  contents: read$' || { good=false; echo "    no read-only permissions: ${f##*/}"; }
+        grep -q '^  contents: read$' <<< "$(grep -A1 '^permissions:$' "$f")" || { good=false; echo "    no read-only permissions: ${f##*/}"; }
         while IFS= read -r line; do
             [[ "$line" =~ $pinned ]] || { good=false; echo "    not pinned in ${f##*/}: $line"; }
         done < <(grep -E '^[[:space:]]*(- )?uses:' "$f")
@@ -1684,7 +1689,7 @@ test_install_gitleaks_release_verifies_checksum() {
     mkdir -p "$fixture/src"
     printf '#!/bin/sh\necho gitleaks version 8.30.1\n' > "$fixture/src/gitleaks"
     tar -czf "$fixture/payload" -C "$fixture/src" gitleaks
-    want="$( (sha256sum "$fixture/payload" 2>/dev/null || shasum -a 256 "$fixture/payload") | cut -d' ' -f1)"
+    want="$(sha256_of "$fixture/payload")"
     # $1=expected checksum, $2=uname -s, $3=uname -m; prints the output, the
     # URL fetched, then the exit status
     run_release() (
@@ -1785,16 +1790,21 @@ test_sync_clears_stale_caches() {
         local f
         for f in "${stale[@]}"; do [[ -e "$f" ]] && echo "$f"; done
     }
+    nleft() { local n; n="$(left | wc -l)"; echo $((n)); }   # BSD wc pads the count
+    # openrsync has no --itemize-changes, so every unit counts as changed
+    # and its caches always go: only GNU rsync can show the finer cases.
+    local precise=true
+    if rsync --version 2>&1 | grep -qi '^openrsync'; then precise=false; fi
     run() { env PATH="$work/bin:$PATH" HOME="$h" XDG_CONFIG_HOME="$work/cfg" "$@" bash "$SCRIPTS_DIR/sync_to_host.sh" --yes 2>&1; }
 
     seed
     out="$(env PATH="$work/bin:$PATH" HOME="$h" XDG_CONFIG_HOME="$work/cfg" SYNC_SKIP=claude bash "$SCRIPTS_DIR/sync_to_host.sh" --dry-run --yes 2>&1)"
-    [[ "$(left | wc -l)" == "${#stale[@]}" && "$out" == *"Would clear the zsh startup cache"* ]] || { good=false; echo "    dry run removed something or said nothing: $(left | wc -l) left"; }
+    [[ "$(nleft)" == "${#stale[@]}" && "$out" == *"Would clear the zsh startup cache"* ]] || { good=false; echo "    dry run removed something or said nothing: $(nleft) left: $out"; }
 
     # Also the first real sync into this $HOME: nothing to back up, and
     # that must still exit 0 (main() used to end on a false `[[ ]] && echo`).
     out="$(run SYNC_SKIP="zsh zshrc zshenv sheldon nvim claude")"; rc=$?
-    [[ "$(left | wc -l)" == "${#stale[@]}" ]] || { good=false; echo "    skipped units' caches were cleared"; }
+    [[ "$(nleft)" == "${#stale[@]}" ]] || { good=false; echo "    skipped units' caches were cleared"; }
     [[ "$rc" == 0 ]] || { good=false; echo "    successful sync with no backups exited $rc"; }
 
     out="$(run SYNC_SKIP=claude)"; rc=$?
@@ -1804,14 +1814,20 @@ test_sync_clears_stale_caches() {
     # Nothing differs from the repo now: a re-run keeps every cache, even
     # with a file whose mtime alone differs.
     seed
-    touch -d '2001-01-01' "$h/.zshrc"
+    touch -t 200101010000 "$h/.zshrc"
     out="$(run SYNC_SKIP=claude)"
-    [[ "$(left | wc -l)" == "${#stale[@]}" && "$out" != *"🧹"* ]] || { good=false; echo "    unchanged sync cleared: $(left | wc -l) left"; }
+    if $precise; then
+        [[ "$(nleft)" == "${#stale[@]}" && "$out" != *"🧹"* ]] || { good=false; echo "    unchanged sync cleared: $(nleft) left"; }
+    else
+        [[ "$(nleft)" == 0 ]] || { good=false; echo "    openrsync: an unchanged sync should still clear every cache: $(nleft) left"; }
+    fi
     # Only sheldon's config differs: its lock and source cache go, the other zsh caches stay.
-    echo '# host edit' >> "$h/.config/sheldon/plugins.toml"
-    run SYNC_SKIP=claude >/dev/null
-    [[ ! -e "$h/.local/share/sheldon/plugins.lock" && ! -e "$h/.cache/zsh/sheldon-source.zsh" \
-        && -e "$h/.cache/zsh/starship-init.zsh" && -e "$h/.config/zsh/.zcompdump" ]] || { good=false; echo "    sheldon-only change left: $(left)"; }
+    if $precise; then
+        echo '# host edit' >> "$h/.config/sheldon/plugins.toml"
+        run SYNC_SKIP=claude >/dev/null
+        [[ ! -e "$h/.local/share/sheldon/plugins.lock" && ! -e "$h/.cache/zsh/sheldon-source.zsh" \
+            && -e "$h/.cache/zsh/starship-init.zsh" && -e "$h/.config/zsh/.zcompdump" ]] || { good=false; echo "    sheldon-only change left: $(left)"; }
+    fi
 
     # Neovim plugins: restored when the nvim config changed and lazy.nvim is
     # installed; a failed restore is counted.
@@ -1868,9 +1884,9 @@ STUB
             # shellcheck disable=SC2034  # read by install_fonts
             FIRACODE_URL="file://$work/FiraCode.tar.xz" MORALERSPACE_URL="file://$work/MoralerspaceHW_v2.0.0.zip"
             # shellcheck disable=SC2034  # read by install_fonts
-            FIRACODE_SHA256="${3:-$(sha256sum "$work/FiraCode.tar.xz" | cut -d' ' -f1)}"
+            FIRACODE_SHA256="${3:-$(sha256_of "$work/FiraCode.tar.xz")}"
             # shellcheck disable=SC2034  # read by install_fonts
-            MORALERSPACE_SHA256="$(sha256sum "$work/MoralerspaceHW_v2.0.0.zip" | cut -d' ' -f1)"
+            MORALERSPACE_SHA256="$(sha256_of "$work/MoralerspaceHW_v2.0.0.zip")"
             set +e; (set -e; install_fonts) >/dev/null 2>&1; echo "rc=$?"
         )
         cat "$work/log"; ls "$work/fonts"
