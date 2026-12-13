@@ -155,11 +155,11 @@ test_backup_opts_still_set_under_gnu_rsync() {
         source ./sync_to_host.sh --yes >/dev/null
         # shellcheck disable=SC2034  # read by backup_opts_for, sourced above
         BACKUP_ROOT="$work/backup"
-        # As if rsync were GNU's (macOS ships openrsync).
+        # As if rsync were GNU rsync (macOS ships openrsync).
         # shellcheck disable=SC2034  # read by backup_opts_for
         RSYNC_IS_OPENRSYNC=false
         backup_opts_for "x"
-        echo "${BACKUP_OPTS[*]+"${BACKUP_OPTS[*]}"}"
+        echo "${BACKUP_OPTS[*]-}"
     )"
 
     if [[ "$result" == "--backup --backup-dir=$work/backup/x --delete-after" ]]; then
