@@ -76,11 +76,13 @@ if [ -n "${DOTFILES_PYTHON-}" ]; then
 else
     why="no Python 3.$MIN_MINOR or newer was found"
 fi
-why=$(printf '%s' "$why" | tr -d '"\\')
+why=$(printf '%s' "$why" | tr -d '"\\[:cntrl:]')
 case "$hook" in
     PreToolUse)
-        # Only a command git_guard would judge is held; the rest pass.
-        if grep -Eq '(^|[^A-Za-z0-9_-])(git|gh|glab|az)([^A-Za-z0-9_-]|$)'; then
+        # Only a command git_guard would judge is held; the rest pass. This
+        # reads the raw JSON, where a newline or tab before the tool is the
+        # escape \n or \t, so a letter after a backslash also counts as a break.
+        if grep -Eq '(^|[^A-Za-z0-9_-]|\\[a-z])(git|gh|glab|az)([^A-Za-z0-9_-]|$)'; then
             printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "%s: %s, so this command was not checked. Install one (mise use -g python@latest) or set DOTFILES_PYTHON."}}\n' "$name" "$why"
         fi
         exit 0 ;;

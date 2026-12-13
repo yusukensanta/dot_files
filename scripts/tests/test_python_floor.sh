@@ -15,6 +15,9 @@ TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$TESTS_DIR/../.." && pwd)"
 PYRUN="$ROOT/claude/scripts/pyrun"
 
+# The caller's own choice of Python must not leak into these runs.
+unset DOTFILES_PYTHON MISE_DATA_DIR
+
 PASS=0
 FAIL=0
 ok() { echo "  ok - $1"; PASS=$((PASS + 1)); }
@@ -94,6 +97,9 @@ test_pyrun_dotfiles_python_override() {
     fake_python "$work/old" py 0
     out="$(DOTFILES_PYTHON="$work/old/py" pyrun_in "$work/home" "$work/a:$BASE_BIN" s.py)"; rc=$?
     [[ $rc -eq 1 && "$out" == *"DOTFILES_PYTHON ($work/old/py) is not Python 3.14"* ]] || { good=false; echo "    old override ($rc): $out"; }
+    # a control character in the path must not break the hook's JSON
+    out="$(echo '{"tool_input":{"command":"git push"}}' | DOTFILES_PYTHON="$work/old/py$(printf '\t')x" HOME="$work/home" PATH="$BASE_BIN" "$PYRUN" --hook PreToolUse g.py)"
+    printf '%s' "$out" | jq -e '.hookSpecificOutput.permissionDecision == "ask"' >/dev/null || { good=false; echo "    control character: $out"; }
     rm -rf "$work"
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
@@ -105,14 +111,14 @@ test_pyrun_without_python() {
     out="$(pyrun_in "$work/home" "$work/a:$BASE_BIN" /x/hagent.py clean)"; rc=$?
     [[ $rc -eq 1 && "$out" == *"hagent needs Python 3.14 or newer"* ]] || { good=false; echo "    plain ($rc): $out"; }
     local cmd
-    for cmd in "git push origin main" "cd x && gh pr merge 1" "az repos pr update"; do
+    for cmd in "git push origin main" "cd x && gh pr merge 1" "az repos pr update" 'cd x\ngit push -f' 'x\tglab mr merge 1' 'echo \"git\"'; do
         out="$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$cmd" \
             | HOME="$work/home" PATH="$work/a:$BASE_BIN" "$PYRUN" --hook PreToolUse /h/git_guard.py)"; rc=$?
         [[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.hookSpecificOutput.permissionDecision == "ask"
             and (.hookSpecificOutput.permissionDecisionReason | test("git_guard: no Python 3.14"))' >/dev/null \
             || { good=false; echo "    PreToolUse '$cmd' ($rc): $out"; }
     done
-    for cmd in "ls -la" "echo legit" "digest x"; do
+    for cmd in "ls -la" "echo legit" "digest x" 'cat a\nb'; do
         out="$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$cmd" \
             | HOME="$work/home" PATH="$work/a:$BASE_BIN" "$PYRUN" --hook PreToolUse /h/git_guard.py)"; rc=$?
         [[ $rc -eq 0 && -z "$out" ]] || { good=false; echo "    PreToolUse '$cmd' should pass ($rc): $out"; }
