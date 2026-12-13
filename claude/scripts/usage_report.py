@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Weekly Claude Code usage report across the configured sources. No LLM calls.
 
-Usage: python3 -I usage_report.py [--days 7] [--out FILE]
+Usage: pyrun -I usage_report.py [--days 7] [--out FILE]
 Cost weights (input-price units): input 1, cache write 1.25, cache read 0.1, output 5.
 """
 import sys
