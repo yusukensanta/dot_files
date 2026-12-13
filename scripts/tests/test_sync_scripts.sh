@@ -1791,10 +1791,11 @@ test_sync_clears_stale_caches() {
         for f in "${stale[@]}"; do [[ -e "$f" ]] && echo "$f"; done
     }
     nleft() { local n; n="$(left | wc -l)"; echo $((n)); }   # BSD wc pads the count
-    # openrsync has no --itemize-changes, so every unit counts as changed
-    # and its caches always go: only GNU rsync can show the finer cases.
+    # openrsync compares directories, but a single file whose mtime alone
+    # differs still counts as changed (.zshrc below), so its extra clearing
+    # is allowed; the caches of what did change must go with either rsync.
     local precise=true
-    if rsync --version 2>&1 | grep -qi '^openrsync'; then precise=false; fi
+    if grep -qi '^openrsync' <<< "$(rsync --version 2>&1)"; then precise=false; fi
     run() { env PATH="$work/bin:$PATH" HOME="$h" XDG_CONFIG_HOME="$work/cfg" "$@" bash "$SCRIPTS_DIR/sync_to_host.sh" --yes 2>&1; }
 
     seed
@@ -1818,15 +1819,14 @@ test_sync_clears_stale_caches() {
     out="$(run SYNC_SKIP=claude)"
     if $precise; then
         [[ "$(nleft)" == "${#stale[@]}" && "$out" != *"🧹"* ]] || { good=false; echo "    unchanged sync cleared: $(nleft) left"; }
-    else
-        [[ "$(nleft)" == 0 ]] || { good=false; echo "    openrsync: an unchanged sync should still clear every cache: $(nleft) left"; }
     fi
     # Only sheldon's config differs: its lock and source cache go, the other zsh caches stay.
+    seed
+    echo '# host edit' >> "$h/.config/sheldon/plugins.toml"
+    run SYNC_SKIP=claude >/dev/null
+    [[ ! -e "$h/.local/share/sheldon/plugins.lock" && ! -e "$h/.cache/zsh/sheldon-source.zsh" ]] || { good=false; echo "    sheldon change kept its caches: $(left)"; }
     if $precise; then
-        echo '# host edit' >> "$h/.config/sheldon/plugins.toml"
-        run SYNC_SKIP=claude >/dev/null
-        [[ ! -e "$h/.local/share/sheldon/plugins.lock" && ! -e "$h/.cache/zsh/sheldon-source.zsh" \
-            && -e "$h/.cache/zsh/starship-init.zsh" && -e "$h/.config/zsh/.zcompdump" ]] || { good=false; echo "    sheldon-only change left: $(left)"; }
+        [[ -e "$h/.cache/zsh/starship-init.zsh" && -e "$h/.config/zsh/.zcompdump" ]] || { good=false; echo "    sheldon-only change cleared others: $(left)"; }
     fi
 
     # Neovim plugins: restored when the nvim config changed and lazy.nvim is
@@ -1901,7 +1901,7 @@ STUB
     out="$(run_fonts Linux false)"
     [[ "$out" == *"rc=0"* && "$(count_fonts FiraCode)" == 0 && "$(count_fonts Moralerspace)" == 4 ]] || { good=false; echo "    skip installed: $out"; }
     # a checksum mismatch installs nothing of that font and fails the step
-    rm -f "$work/fonts/"* "$work/sys/"*
+    rm -f "${work:?}/fonts/"* "${work:?}/sys/"*
     out="$(run_fonts Linux false deadbeef)"
     [[ "$out" == *"rc=1"* && "$(count_fonts FiraCode)" == 0 ]] || { good=false; echo "    checksum: $out"; }
     # WSL: copied to the Windows font folder and registered, one value per file
