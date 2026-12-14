@@ -210,8 +210,8 @@ font_dirs() {
     printf '%s\n' "$HOME/Library/Fonts" /Library/Fonts
   elif $IS_WSL; then
     local profile windir
-    profile="$(wslpath "$(cmd.exe /C 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r\n')")"
-    windir="$(wslpath "$(cmd.exe /C 'echo %WINDIR%' 2>/dev/null | tr -d '\r\n')")"
+    profile="$(win_env_path USERPROFILE)"
+    windir="$(win_env_path WINDIR)"
     printf '%s\n' "$profile/AppData/Local/Microsoft/Windows/Fonts" "$windir/Fonts"
   else
     printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/fonts" /usr/share/fonts /usr/local/share/fonts

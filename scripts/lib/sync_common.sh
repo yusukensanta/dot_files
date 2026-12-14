@@ -204,15 +204,9 @@ confirm_sync() {
 }
 
 # Discover the Windows user profile dir from inside WSL, without hardcoding
-# a username — uses cmd.exe interop (always available on WSL) + wslpath.
+# a username — cmd.exe interop + wslpath (see win_env_path in platform.sh).
 detect_win_userprofile() {
-    local winpath
-    if command -v wslpath &>/dev/null && command -v cmd.exe &>/dev/null; then
-        winpath="$(cmd.exe /C 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r\n')"
-        if [[ -n "$winpath" ]]; then
-            wslpath "$winpath" 2>/dev/null || true
-        fi
-    fi
+    win_env_path USERPROFILE
 }
 
 # === GIT CONFIG ===

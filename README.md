@@ -106,10 +106,6 @@ echo 'ALACRITTY_FONT=firacode' >> ~/.config/dot_files/install.local.sh
 - `install_libraries.sh` (its `fonts` step) installs the fonts of every preset,
   so you can switch without installing anything first. On Windows, a font that
   was just installed may only load after you sign out and back in.
-- WSL: the Windows-side Alacritty is found through `cmd.exe`. If
-  `/etc/wsl.conf` sets `appendWindowsPath=false`, `cmd.exe` is not on `PATH`
-  and the sync skips the Windows copy. Run it as
-  `PATH="$PATH:/mnt/c/Windows/System32" ./scripts/sync_to_host.sh`.
 
 **Try a font without changing any file.** This applies to the running
 Alacritty window only:
@@ -597,7 +593,7 @@ deleting anything.
 ## Notes
 
 - Secrets, SSH/GPG keys, shell history, and caches are excluded via `.gitignore` and never synced into the repo.
-- The Windows user profile path (for WSL-only Alacritty/Neovim syncing) is auto-detected via `cmd.exe`/`wslpath`, not hardcoded.
+- The Windows user profile path (for WSL-only Alacritty/Neovim syncing) is auto-detected via `cmd.exe`/`wslpath`, not hardcoded. `cmd.exe` is looked up on `PATH` first, then at `C:\Windows\System32`, so it is found even when `/etc/wsl.conf` sets `appendWindowsPath=false`.
 
 ## License
 

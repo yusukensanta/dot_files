@@ -525,6 +525,38 @@ test_platform_lib_detects_os() {
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
+test_platform_lib_win_env_path() {
+    local desc="platform.sh win_env_path finds cmd.exe on PATH, else at C:\\Windows\\System32 via wslpath (appendWindowsPath=false), else prints nothing"
+    local lib="$SCRIPTS_DIR/lib/platform.sh" good=true work out; work="$(mktemp -d)"
+    mkdir -p "$work/bin" "$work/onpath" "$work/win"
+    # wslpath: C:\Windows\System32\cmd.exe -> the fake Windows one next to bin/;
+    # C:\Users\X -> /mnt/c/Users/X
+    cat > "$work/bin/wslpath" <<'STUB'
+#!/bin/sh
+[ "$1" = -u ] && shift
+case "$1" in
+    'C:\Windows\System32\cmd.exe') echo "$(dirname "$0")/../win/cmd.exe" ;;
+    'C:\Users\'*) echo "/mnt/c/Users/${1##*\\}" ;;
+    *) exit 1 ;;
+esac
+STUB
+    # cmd.exe stubs answering %USERPROFILE%, with the CRLF the real one prints
+    printf '#!/bin/sh\nprintf '"'"'%%s\\r\\n'"'"' '"'"'C:\\Users\\%s'"'"'\n' fallback > "$work/win/cmd.exe"
+    printf '#!/bin/sh\nprintf '"'"'%%s\\r\\n'"'"' '"'"'C:\\Users\\%s'"'"'\n' onpath > "$work/onpath/cmd.exe"
+    chmod +x "$work/bin/wslpath" "$work/win/cmd.exe" "$work/onpath/cmd.exe"
+    # PATH without any real Windows directory, so a WSL host's own cmd.exe can't answer
+    local base="$work/bin:/usr/bin:/bin"
+    out="$(PATH="$work/onpath:$base"; source "$lib"; win_env_path USERPROFILE)"
+    [[ "$out" == /mnt/c/Users/onpath ]] || { good=false; echo "    on PATH: '$out'"; }
+    out="$(PATH="$base"; source "$lib"; win_env_path USERPROFILE)"
+    [[ "$out" == /mnt/c/Users/fallback ]] || { good=false; echo "    fallback: '$out'"; }
+    rm "$work/win/cmd.exe"
+    out="$(PATH="$base"; source "$lib"; win_env_path USERPROFILE; echo "rc=$?")"
+    [[ "$out" == rc=0 ]] || { good=false; echo "    no cmd.exe: '$out'"; }
+    rm -rf "$work"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
 # Runs an install script with every external command stubbed to log its own
 # argv, so the sequence of commands it would run can be asserted without
 # installing anything. $1 = script, $2 = space-separated stub names,
@@ -2022,6 +2054,7 @@ test_nvim_local_dir_gitignored
 test_sync_scripts_exclude_nvim_local
 test_sync_common_args_and_confirm
 test_platform_lib_detects_os
+test_platform_lib_win_env_path
 test_install_zsh_tools_command_sequence
 test_install_zsh_tools_runs_first_on_fresh_machine
 test_install_zsh_tools_survives_restricted_machine
