@@ -90,6 +90,7 @@ if os.getenv("PROBE_NEOTEST") == "1" then
     out.neotest_adapters[#out.neotest_adapters + 1] = adapter.name
   end
   table.sort(out.neotest_adapters)
+  out.golang_runner = require("neotest-golang.options").get().runner
 end
 
 -- With PROBE_KEYMAPS: what each key in the list below is mapped to in this

@@ -56,7 +56,7 @@ return {
   {
     "WhoIsSethDaniel/mason-tool-installer.nvim",
     opts = {
-      ensure_installed = { "gopls", "golangci-lint-langserver", "goimports", "gofumpt", "delve" },
+      ensure_installed = { "gopls", "golangci-lint-langserver", "goimports", "gofumpt", "delve", "gotestsum" },
     },
   },
   {
@@ -83,7 +83,10 @@ return {
     dependencies = { "fredrikaverpil/neotest-golang" },
     opts = {
       adapters = {
-        ["neotest-golang"] = {},
+        -- gotestsum (installed by Mason above) gives readable output and
+        -- reliable JSON results; the adapter falls back to `go test` while
+        -- it is not on PATH yet.
+        ["neotest-golang"] = { runner = "gotestsum" },
       },
     },
   },

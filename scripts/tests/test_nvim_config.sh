@@ -213,6 +213,7 @@ echo "== neotest: every language's adapter, set up on first use =="
 printf 'def test_a():\n    assert True\n' > "$s/py/test_a.py"
 out="$(PROBE_NEOTEST=1 probe "$s/py" test_a.py "")"
 expect "Python, Go and Rust adapters" "$out" '.neotest_adapters == (["neotest-python","neotest-golang","rustaceanvim"] | sort)'
+expect "Go tests run through gotestsum" "$out" '.golang_runner == "gotestsum"'
 
 echo "== diff: trailing whitespace kept (no formatter) =="
 printf -- '--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n a\n \n-b\n+c\n' > "$s/diff/t.diff"

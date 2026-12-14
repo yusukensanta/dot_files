@@ -1,6 +1,5 @@
-# Metals LSP databases (contain project paths and source fragments)
+# Metals LSP databases (contain project paths and source fragments), at any depth
 .metals/
-lua/config/.metals/
 
 # npm artifacts (biome)
 node_modules/
