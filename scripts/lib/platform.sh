@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # platform.sh — OS / WSL detection shared by the scripts in this directory.
 # Source it; do not execute it. Sets OS (uname -s) and IS_WSL (true|false),
-# and defines win_cmd_exe/win_env_path for reaching Windows from WSL.
+# and defines win_cmd_exe/win_env_path/win_which for reaching Windows from WSL.
 # shellcheck disable=SC2034  # variables here are consumed by the sourcing script
 
 OS="$(uname -s)"
@@ -32,6 +32,18 @@ win_env_path() {
     local cmd winpath
     cmd="$(win_cmd_exe)" || return 0
     winpath="$("$cmd" /C "echo %$1%" 2>/dev/null | tr -d '\r\n')"
+    if [[ -n "$winpath" ]]; then
+        wslpath "$winpath" 2>/dev/null || true
+    fi
+    return 0
+}
+
+# win_which NAME: the WSL path of the first NAME on the Windows PATH (what
+# `where NAME` finds), or nothing. Always returns 0.
+win_which() {
+    local cmd winpath
+    cmd="$(win_cmd_exe)" || return 0
+    winpath="$("$cmd" /C "where $1" 2>/dev/null | head -n 1 | tr -d '\r\n')"
     if [[ -n "$winpath" ]]; then
         wslpath "$winpath" 2>/dev/null || true
     fi

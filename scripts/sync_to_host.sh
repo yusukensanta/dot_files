@@ -22,6 +22,7 @@
 # - Afterwards, for the parts whose content changed, deletes the caches
 #   built from the replaced files (zsh init caches, sheldon's lock, Neovim's
 #   Lua bytecode) and restores Neovim's plugins to the synced lazy-lock.json
+#   (under WSL, the Windows-native Neovim's too)
 #   — see clear_stale_caches
 # - A missing/failed individual sync is reported and skipped rather than
 #   aborting the whole run; the script still exits non-zero overall if
@@ -380,24 +381,62 @@ remove_caches() {
 # plugins the spec no longer lists. Runs only where lazy.nvim is already
 # installed; a first Neovim start bootstraps everything from the lockfile
 # anyway.
+
+# lazy_restore NAME DIR NVIM LOCKFILE: runs NVIM headless in DIR to restore
+# and clean the plugins of the Neovim called NAME in the messages, whose
+# config's lockfile (just synced from the repo) is LOCKFILE.
+#
+# lazy.nvim rewrites the lockfile from the commits checked out at that moment
+# after every install, restore or clean. A plugin the synced spec adds is
+# installed as Neovim starts, so a plain restore would read a lockfile that
+# already lists the old commits and change nothing. Hence: install what is
+# missing first, put the repo's lockfile back, restore and clean, and put it
+# back once more, so the config stays identical to the repo (lazy may write
+# another default branch name for a plugin cloned long ago).
+lazy_restore() {
+    local name="$1" dir="$2" nvim="$3" lock="$4"
+    local repo_lock="$REPO_DIR/.config/nvim/lazy-lock.json"
+    echo ""
+    if $DRY_RUN; then
+        echo "🔌 Would restore $name plugins to lazy-lock.json and remove unused ones"
+        return 0
+    fi
+    echo "🔌 Restoring $name plugins to lazy-lock.json and removing unused ones"
+    if (cd "$dir" && "$nvim" --headless "+Lazy! install" +qa >/dev/null 2>&1) \
+        && cp "$repo_lock" "$lock" \
+        && (cd "$dir" && "$nvim" --headless "+Lazy! restore" "+Lazy! clean" \
+            "+lua if require('lazy.manage.checker').has_errors() then vim.cmd('cquit 1') end" \
+            +qa >/dev/null 2>&1); then
+        echo "   ✓ Plugins match lazy-lock.json"
+    else
+        echo "   ✗ Plugin restore failed — run :Lazy in $name to see which plugin"
+        FAILURES=$((FAILURES + 1))
+    fi
+    if ! cp "$repo_lock" "$lock"; then
+        echo "   ✗ Could not put the repo's lazy-lock.json back at $lock"
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+
 restore_nvim_plugins() {
     local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
     command -v nvim >/dev/null 2>&1 || return 0
     [[ -d "$data_home/nvim/lazy/lazy.nvim" ]] || return 0
-    echo ""
-    if $DRY_RUN; then
-        echo "🔌 Would restore Neovim plugins to lazy-lock.json and remove unused ones"
-        return 0
-    fi
-    echo "🔌 Restoring Neovim plugins to lazy-lock.json and removing unused ones"
-    if nvim --headless "+Lazy! restore" "+Lazy! clean" \
-            "+lua if require('lazy.manage.checker').has_errors() then vim.cmd('cquit 1') end" \
-            +qa >/dev/null 2>&1; then
-        echo "   ✓ Plugins match lazy-lock.json"
-    else
-        echo "   ✗ Plugin restore failed — run :Lazy in Neovim to see which plugin"
-        FAILURES=$((FAILURES + 1))
-    fi
+    lazy_restore Neovim . nvim "$HOME/.config/nvim/lazy-lock.json"
+}
+
+# restore_win_nvim_plugins PROFILE: the same for the Windows-native Neovim
+# (WSL only), whose config was synced into PROFILE/AppData/Local/nvim. Its
+# nvim.exe is the one on the Windows PATH; it runs from PROFILE, since from a
+# WSL directory a Windows program starts in a UNC path. Its Lua bytecode
+# cache needs no clearing: that sync rewrites every file with a new mtime,
+# which vim.loader already treats as a change.
+restore_win_nvim_plugins() {
+    local profile="$1" nvim_exe
+    [[ -d "$profile/AppData/Local/nvim-data/lazy/lazy.nvim" ]] || return 0
+    nvim_exe="$(win_which nvim)"
+    [[ -n "$nvim_exe" && -x "$nvim_exe" ]] || return 0
+    lazy_restore "Windows-native Neovim" "$profile" "$nvim_exe" "$profile/AppData/Local/nvim/lazy-lock.json"
 }
 
 clear_stale_caches() {
@@ -421,6 +460,9 @@ clear_stale_caches() {
         # vim.loader's byte-compiled copies of the config's Lua modules.
         remove_caches "Neovim Lua bytecode" "$cache_home/nvim/luac"
         restore_nvim_plugins
+    fi
+    if unit_changed win-nvim; then
+        restore_win_nvim_plugins "$WIN_USERPROFILE"
     fi
 }
 
@@ -494,6 +536,8 @@ if $IS_WSL; then
                     --no-perms --no-owner --no-group --no-times
             fi
             if $sync_win_nvim; then
+                note_if_changed win-nvim "$REPO_DIR/.config/nvim" "$WIN_USERPROFILE/AppData/Local/nvim" \
+                    --no-perms --no-owner --no-group --no-times "$(target_dir_exclude nvim)"
                 sync_directory "$REPO_DIR/.config/nvim" \
                     "$WIN_USERPROFILE/AppData/Local/nvim" \
                     ".config/nvim (Windows native)" --no-perms --no-owner --no-group --no-times "$(target_dir_exclude nvim)"

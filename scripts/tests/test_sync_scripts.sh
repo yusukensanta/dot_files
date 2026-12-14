@@ -557,6 +557,80 @@ STUB
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
+# _win_stubs WORK: WORK/bin gets a wslpath that maps C:\X\Y to WORK/c/X/Y and
+# a cmd.exe on PATH that answers `where nvim` with C:\nvim\nvim.exe when
+# WORK/c/nvim/nvim.exe exists; WORK/c is created.
+_win_stubs() {
+    mkdir -p "$1/bin" "$1/c"
+    cat > "$1/bin/wslpath" <<'STUB'
+#!/bin/sh
+[ "$1" = -u ] && shift
+case "$1" in
+    C:\\*) printf '%s/../c/%s\n' "$(dirname "$0")" "$(printf '%s' "${1#C:\\}" | tr '\\' /)" ;;
+    *) exit 1 ;;
+esac
+STUB
+    cat > "$1/bin/cmd.exe" <<'STUB'
+#!/bin/sh
+c="$(dirname "$0")/../c"
+case "$2" in
+    'where nvim') [ -e "$c/nvim/nvim.exe" ] && printf '%s\r\n' 'C:\nvim\nvim.exe' 'C:\other\nvim.exe' ;;
+esac
+STUB
+    chmod +x "$1/bin/wslpath" "$1/bin/cmd.exe"
+}
+
+test_platform_lib_win_which() {
+    local desc="platform.sh win_which prints the WSL path of the first match on the Windows PATH, or nothing"
+    local lib="$SCRIPTS_DIR/lib/platform.sh" good=true work out; work="$(mktemp -d)"
+    _win_stubs "$work"
+    mkdir -p "$work/c/nvim"; : > "$work/c/nvim/nvim.exe"
+    out="$(PATH="$work/bin:/usr/bin:/bin"; source "$lib"; win_which nvim)"
+    [[ "$out" == "$work/bin/../c/nvim/nvim.exe" ]] || { good=false; echo "    found: '$out'"; }
+    rm "$work/c/nvim/nvim.exe"
+    out="$(PATH="$work/bin:/usr/bin:/bin"; source "$lib"; win_which nvim; echo "rc=$?")"
+    [[ "$out" == rc=0 ]] || { good=false; echo "    missing: '$out'"; }
+    rm -rf "$work"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_sync_restores_windows_nvim_plugins() {
+    local desc="sync_to_host restore_win_nvim_plugins runs the Windows nvim.exe headless from the profile dir (install, then restore + clean, keeping the repo's lockfile), counts a failure, and does nothing without nvim.exe or Windows lazy.nvim, or in --dry-run"
+    local work good=true out; work="$(mktemp -d)"
+    _win_stubs "$work"
+    local profile="$work/c/Users/me"
+    mkdir -p "$profile/AppData/Local/nvim-data/lazy/lazy.nvim" "$profile/AppData/Local/nvim" "$work/c/nvim"
+    # like lazy.nvim, every run rewrites the config's lockfile (relative: it runs in the profile dir)
+    printf '#!/bin/sh\necho "$(pwd) $*" >> "%s/nvim.args"\necho rewritten > AppData/Local/nvim/lazy-lock.json\nexit "${FAKE_NVIM_RC:-0}"\n' "$work" > "$work/c/nvim/nvim.exe"
+    chmod +x "$work/c/nvim/nvim.exe"
+    # restore PROFILE [ARGS...]: sources sync_to_host.sh and runs the function; prints its output and FAILURES
+    restore() {
+        local p="$1"; shift
+        ( PATH="$work/bin:/usr/bin:/bin"; source "$SCRIPTS_DIR/sync_to_host.sh" "$@" >/dev/null
+          restore_win_nvim_plugins "$p"; echo "failures=$FAILURES" )
+    }
+    out="$(restore "$profile" --yes)"
+    local pdir; pdir="$(cd "$profile" && pwd)"
+    [[ "$(sed -n 1p "$work/nvim.args" 2>/dev/null)" == "$pdir --headless +Lazy! install +qa" ]] \
+        && sed -n 2p "$work/nvim.args" | grep -qx "$pdir --headless +Lazy! restore +Lazy! clean .*" \
+        && [[ "$out" == *"Windows-native Neovim"*"Plugins match lazy-lock.json"*"failures=0"* ]] \
+        && cmp -s "$profile/AppData/Local/nvim/lazy-lock.json" "$SCRIPTS_DIR/../.config/nvim/lazy-lock.json" \
+        || { good=false; echo "    restore: $out / $(cat "$work/nvim.args" 2>/dev/null)"; }
+    out="$(FAKE_NVIM_RC=1 restore "$profile" --yes)"
+    [[ "$out" == *"Plugin restore failed — run :Lazy in Windows-native Neovim"*"failures=1"* ]] || { good=false; echo "    failure: $out"; }
+    rm -f "$work/nvim.args"
+    out="$(restore "$profile" --dry-run --yes)"
+    [[ ! -e "$work/nvim.args" && "$out" == *"Would restore Windows-native Neovim"* ]] || { good=false; echo "    dry run: $out"; }
+    rm -rf "$profile/AppData/Local/nvim-data/lazy/lazy.nvim"
+    out="$(restore "$profile" --yes)"
+    [[ ! -e "$work/nvim.args" && "$out" == failures=0 ]] || { good=false; echo "    no lazy.nvim: $out"; }
+    mkdir -p "$profile/AppData/Local/nvim-data/lazy/lazy.nvim"; rm "$work/c/nvim/nvim.exe"
+    out="$(restore "$profile" --yes)"
+    [[ "$out" == failures=0 ]] || { good=false; echo "    no nvim.exe: $out"; }
+    rm -rf "$work"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
 # Runs an install script with every external command stubbed to log its own
 # argv, so the sequence of commands it would run can be asserted without
 # installing anything. $1 = script, $2 = space-separated stub names,
@@ -1804,7 +1878,7 @@ test_sync_skip() {
 }
 
 test_sync_clears_stale_caches() {
-    local desc="sync_to_host clears the caches built from what it replaced (zsh init caches, completion dump, sheldon lock, nvim bytecode), only for units whose content changed (not skipped ones, not mtime-only), nothing in --dry-run; restores nvim plugins on an nvim change and reports a failed restore"
+    local desc="sync_to_host clears the caches built from what it replaced (zsh init caches, completion dump, sheldon lock, nvim bytecode), only for units whose content changed (not skipped ones, not mtime-only), nothing in --dry-run; restores nvim plugins on an nvim change (install first, then restore + clean, keeping the repo's lockfile) and reports a failed restore"
     local work good=true out rc h; work="$(mktemp -d)"
     _sync_fake_linux "$work"
     h="$work/home"
@@ -1864,14 +1938,19 @@ test_sync_clears_stale_caches() {
     # Neovim plugins: restored when the nvim config changed and lazy.nvim is
     # installed; a failed restore is counted.
     mkdir -p "$h/.local/share/nvim/lazy/lazy.nvim"
-    printf '#!/bin/sh\necho "$@" >> "%s/nvim.args"\nexit "${FAKE_NVIM_RC:-0}"\n' "$work" > "$work/bin/nvim"
+    # like lazy.nvim, every run rewrites the config's lockfile
+    printf '#!/bin/sh\necho "$@" >> "%s/nvim.args"\necho rewritten > "$HOME/.config/nvim/lazy-lock.json"\nexit "${FAKE_NVIM_RC:-0}"\n' "$work" > "$work/bin/nvim"
     chmod +x "$work/bin/nvim"
     run SYNC_SKIP=claude >/dev/null
     [[ ! -e "$work/nvim.args" ]] || { good=false; echo "    restore ran with no nvim change"; }
     echo stale > "$h/.config/nvim/stale.lua"
     out="$(run SYNC_SKIP=claude)"; rc=$?
-    grep -q 'Lazy! restore.*Lazy! clean' "$work/nvim.args" 2>/dev/null && [[ "$rc" == 0 && "$out" == *"Plugins match lazy-lock.json"* ]] \
-        || { good=false; echo "    restore not run (rc=$rc): $(cat "$work/nvim.args" 2>/dev/null)"; }
+    # install the missing plugins first, then restore + clean; the repo's lockfile is put back
+    [[ "$(sed -n 1p "$work/nvim.args" 2>/dev/null)" == "--headless +Lazy! install +qa" ]] \
+        && sed -n 2p "$work/nvim.args" | grep -q '^--headless +Lazy! restore +Lazy! clean ' \
+        && [[ "$rc" == 0 && "$out" == *"Plugins match lazy-lock.json"* ]] \
+        && cmp -s "$h/.config/nvim/lazy-lock.json" "$SCRIPTS_DIR/../.config/nvim/lazy-lock.json" \
+        || { good=false; echo "    restore not run in order or lockfile not put back (rc=$rc): $(cat "$work/nvim.args" 2>/dev/null)"; }
     echo stale > "$h/.config/nvim/stale.lua"
     out="$(run SYNC_SKIP=claude FAKE_NVIM_RC=1)"; rc=$?
     [[ "$rc" == 1 && "$out" == *"Plugin restore failed"* ]] || { good=false; echo "    failed restore not reported (rc=$rc)"; }
@@ -2055,6 +2134,7 @@ test_sync_scripts_exclude_nvim_local
 test_sync_common_args_and_confirm
 test_platform_lib_detects_os
 test_platform_lib_win_env_path
+test_platform_lib_win_which
 test_install_zsh_tools_command_sequence
 test_install_zsh_tools_runs_first_on_fresh_machine
 test_install_zsh_tools_survives_restricted_machine
@@ -2073,6 +2153,7 @@ test_install_gitleaks_release_verifies_checksum
 test_local_settings_lib
 test_sync_skip
 test_sync_clears_stale_caches
+test_sync_restores_windows_nvim_plugins
 test_wsl_alacritty_fragment_has_no_user
 test_alacritty_font_presets
 test_install_libraries_fonts

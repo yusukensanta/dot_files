@@ -583,10 +583,14 @@ Lua bytecode cache. All of these are rebuilt by the next shell or Neovim start,
 so they are not backed up. This is needed because `rsync -a` keeps the repo's
 timestamps: a replaced file can look older than a cache built from the file it
 replaced, so a timestamp check would not notice the change. It then brings the
-installed Neovim plugins in line with the synced `lazy-lock.json` (`:Lazy restore`,
-then `:Lazy clean`). All of this happens only for the parts whose content
-actually changed (zsh, `.zshrc`, sheldon, Neovim; compared by checksum before
-copying), so a sync that replaces nothing triggers no rebuild. Parts skipped with
+installed Neovim plugins in line with the synced `lazy-lock.json`: it installs any
+plugin the config added, then runs `:Lazy restore` and `:Lazy clean`, and puts the
+repo's lockfile back afterwards, because lazy.nvim rewrites it after each of those.
+Under WSL it does the same for the Windows-native Neovim (its `nvim.exe` from the
+Windows `PATH`), when that Neovim and its lazy.nvim are installed. All of this
+happens only for the parts whose content actually changed (zsh, `.zshrc`,
+sheldon, Neovim, the Windows Neovim config; compared by checksum before copying),
+so a sync that replaces nothing triggers no rebuild. Parts skipped with
 `SYNC_SKIP` keep their caches, and `--dry-run` lists what it would clear without
 deleting anything.
 
