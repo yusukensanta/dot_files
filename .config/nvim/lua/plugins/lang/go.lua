@@ -78,10 +78,12 @@ return {
   {
     "nvim-neotest/neotest",
     optional = true,
-    dependencies = { "nvim-neotest/neotest-go" },
+    -- neotest-golang, not nvim-neotest/neotest-go: it finds table tests
+    -- without an experimental flag and debugs through nvim-dap-go.
+    dependencies = { "fredrikaverpil/neotest-golang" },
     opts = {
       adapters = {
-        ["neotest-go"] = { experimental = { test_table = true } },
+        ["neotest-golang"] = {},
       },
     },
   },

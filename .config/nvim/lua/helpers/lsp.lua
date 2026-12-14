@@ -30,7 +30,6 @@ local function set_keymaps(bufnr)
   map("n", "<leader>ws", vim.lsp.buf.workspace_symbol, "Workspace Symbols")
 
   -- Diagnostics (supplements built-in [d/]d and <C-w>d)
-  map("n", "<leader>q", vim.diagnostic.setloclist, "Open Diagnostic List")
   map("n", "<leader>ux", function()
     vim.diagnostic.enable(not vim.diagnostic.is_enabled())
   end, "Toggle Diagnostics")

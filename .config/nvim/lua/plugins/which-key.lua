@@ -21,7 +21,6 @@ return {
         { "<leader>gb", group = "Git Branch / Blame" },
         { "<leader>gc", group = "Git Commit" },
         { "<leader>go", group = "Octo (GitHub)" },
-        { "<leader>gx", group = "Git Conflict" },
         { "<leader>h",  group = "Gitsigns Hunks" },
         { "<leader>l",  group = "LSP" },
         { "<leader>m",  group = "Mason / Metals / Markdown" },
@@ -32,7 +31,7 @@ return {
         { "<leader>w",  group = "LSP Workspace" },
         { "<leader>x",  group = "Trouble" },
         { "<leader>a",  group = "Aerial" },
-        { "<leader>s",  group = "Snacks / Dropbar / Search" },
+        { "<leader>s",  group = "Search / Replace" },
       })
     end,
   }

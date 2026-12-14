@@ -1,14 +1,3 @@
--- Auto commands for git operations
-local git_augroup = vim.api.nvim_create_augroup("GitOpsConfig", { clear = true })
-
-vim.api.nvim_create_autocmd("User", {
-  group = git_augroup,
-  pattern = "GitConflictDetected",
-  callback = function()
-    vim.notify("Conflict detected in " .. vim.fn.expand("<afile>"))
-  end,
-})
-
 -- No forced `Gitsigns refresh` on BufEnter/FocusGained: gitsigns watches the
 -- git dir itself and updates its signs on write.
 
@@ -21,7 +10,7 @@ return {
     cmd = "Neogit",
     dependencies = {
       "nvim-lua/plenary.nvim",
-      "sindrets/diffview.nvim",
+      "dlyongemallo/diffview-plus.nvim",
       "ibhagwan/fzf-lua",
     },
     config = function()
@@ -89,7 +78,11 @@ return {
     },
   },
   {
-    "sindrets/diffview.nvim",
+    -- Maintained fork of sindrets/diffview.nvim (unchanged since 2024-08):
+    -- same require("diffview") module and :Diffview* commands. Merge
+    -- conflicts are resolved in its merge_tool view below, which Neogit opens
+    -- for a conflicted file (no separate conflict-marker plugin).
+    "dlyongemallo/diffview-plus.nvim",
     cmd = { "DiffviewOpen", "DiffviewClose", "DiffviewToggleFiles", "DiffviewFocusFiles", "DiffviewRefresh", "DiffviewFileHistory" },
     config = function()
       require("diffview").setup({
@@ -121,51 +114,27 @@ return {
     },
   },
   {
-    -- akinsho/git-conflict.nvim is stale (main pinned at 2024-12-27, no
-    -- merged commits since). Pulling from evanpurkhiser's PR branch instead
-    -- of upstream main — https://github.com/akinsho/git-conflict.nvim/pull/126
-    -- replaces the removed vim.highlight and deprecated table-style
-    -- vim.validate{} calls with the current APIs (pure rename, no behavior
-    -- change). Revert to "akinsho/git-conflict.nvim" once #126 merges.
-    "evanpurkhiser/git-conflict.nvim",
-    branch = "evanpurkhiser/fix-deprecated-apis",
-    -- Pinned to the reviewed commit: the branch is a PR head and can move or
-    -- be deleted at any time.
-    commit = "3df003abb53fc684ffe5d38da7370cc451f48462",
-    event = "BufReadPre",
-    config = function()
-      require("git-conflict").setup({
-        -- Off: the plugin's buffer-local co/ct/cb/c0 shadow the c operator
-        -- (ct{char}, cb, ...) in conflicted buffers. The <leader>gx* and
-        -- ]x/[x keys below cover the same actions.
-        default_mappings = false,
-        default_commands = true,
-        disable_diagnostics = false,
-        list_opener = "copen",
-        highlights = {
-          incoming = "DiffAdd",
-          current = "DiffText",
-          ancestor = "DiffChange",
-        },
-      })
-    end,
+    -- Git links via snacks.gitbrowse (snacks is already loaded). "permalink"
+    -- pins the URL to the current commit; in Visual mode it covers the
+    -- selected lines.
+    "folke/snacks.nvim",
     keys = {
-      { "<leader>gxl", "<cmd>GitConflictListQf<cr>",         desc = "Git Conflict - List conflicts" },
-      { "<leader>gxo", "<Plug>(git-conflict-ours)",          desc = "Git Conflict - Choose ours" },
-      { "<leader>gxt", "<Plug>(git-conflict-theirs)",        desc = "Git Conflict - Choose theirs" },
-      { "<leader>gxb", "<Plug>(git-conflict-both)",          desc = "Git Conflict - Choose both" },
-      { "<leader>gxn", "<Plug>(git-conflict-none)",          desc = "Git Conflict - Choose none" },
-      { "]x",          "<Plug>(git-conflict-next-conflict)", desc = "Git Conflict - Next conflict" },
-      { "[x",          "<Plug>(git-conflict-prev-conflict)", desc = "Git Conflict - Prev conflict" },
-    },
-  },
-  {
-    "linrongbin16/gitlinker.nvim",
-    cmd = "GitLink",
-    opts = {},
-    keys = {
-      { "<leader>gy", "<cmd>GitLink<cr>",  mode = { "n", "x" }, desc = "GitLinker - Yank git link" },
-      { "<leader>gY", "<cmd>GitLink!<cr>", mode = { "n", "x" }, desc = "GitLinker - Open git link" },
+      {
+        "<leader>gy",
+        function()
+          Snacks.gitbrowse({
+            what = "permalink",
+            notify = false,
+            open = function(url)
+              vim.fn.setreg("+", url)
+              vim.notify("Copied " .. url)
+            end,
+          })
+        end,
+        mode = { "n", "x" },
+        desc = "Git - Yank permalink",
+      },
+      { "<leader>gY", function() Snacks.gitbrowse({ what = "permalink" }) end, mode = { "n", "x" }, desc = "Git - Open permalink" },
     },
   },
 }

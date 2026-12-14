@@ -212,7 +212,7 @@ expect "nvim-metals loads (with its nvim-dap), no other language plugin" "$out" 
 echo "== neotest: every language's adapter, set up on first use =="
 printf 'def test_a():\n    assert True\n' > "$s/py/test_a.py"
 out="$(PROBE_NEOTEST=1 probe "$s/py" test_a.py "")"
-expect "Python, Go and Rust adapters" "$out" '.neotest_adapters == (["neotest-python","neotest-go","rustaceanvim"] | sort)'
+expect "Python, Go and Rust adapters" "$out" '.neotest_adapters == (["neotest-python","neotest-golang","rustaceanvim"] | sort)'
 
 echo "== diff: trailing whitespace kept (no formatter) =="
 printf -- '--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n a\n \n-b\n+c\n' > "$s/diff/t.diff"
@@ -232,14 +232,16 @@ expect "]t [t ]T [T are Neovim's tag navigation" "$out" \
     '[.maps["n ]t"], .maps["n [t"], .maps["n ]T"], .maps["n [T"]] | all(test("tnext|tprevious|tlast|trewind"))'
 expect "]n/[n jump between failed tests" "$out" '.maps["n ]n"] == "Test - Jump next failed" and .maps["n [n"] == "Test - Jump prev failed"'
 expect "]b/[b follow barbar's order" "$out" '.maps["n ]b"] == "Next Buffer" and .maps["n [b"] == "Previous Buffer"'
-expect "]]/[[ are the Python ftplugin's; illuminate keeps <M-n>" "$out" \
-    '(.maps["n ]]"] | test("Python_jump")) and (.maps["n [["] | test("Python_jump")) and .maps["n <M-n>"] != ""'
-expect "]u/[u jump to the next/prev reference (illuminate)" "$out" \
+expect "]]/[[ are the Python ftplugin's" "$out" \
+    '(.maps["n ]]"] | test("Python_jump")) and (.maps["n [["] | test("Python_jump"))'
+expect "]u/[u jump to the next/prev reference (snacks.words)" "$out" \
     '.maps["n ]u"] == "Next reference" and .maps["n [u"] == "Prev reference"'
-expect "no key is both a mapping and a prefix (<Space>l <Space>gx)" "$out" \
-    '.maps["n <Space>l"] == "" and .maps["n <Space>gx"] == "" and .maps["n <Space>L"] == "Show lazy.nvim menu" and .maps["n <Space>gxl"] == "Git Conflict - List conflicts"'
-expect "removed duplicates: <Space>lf ds dd hu" "$out" \
-    '[.maps["n <Space>lf"], .maps["n <Space>ds"], .maps["n <Space>dd"], .maps["n <Space>hu"]] == ["", "", "", ""]'
+expect "no key is both a mapping and a prefix (<Space>l)" "$out" \
+    '.maps["n <Space>l"] == "" and .maps["n <Space>L"] == "Show lazy.nvim menu"'
+expect "removed duplicates: <Space>lf ds dd hu q xs" "$out" \
+    '[.maps["n <Space>lf"], .maps["n <Space>ds"], .maps["n <Space>dd"], .maps["n <Space>hu"], .maps["n <Space>q"], .maps["n <Space>xs"]] == ["", "", "", "", "", ""]'
+expect "<Space>gy/gY: git permalink (snacks.gitbrowse), also in Visual mode" "$out" \
+    '.maps["n <Space>gy"] == "Git - Yank permalink" and .maps["x <Space>gy"] == "Git - Yank permalink" and .maps["n <Space>gY"] == "Git - Open permalink"'
 expect "diagnostics toggle is <Space>ux" "$out" '.maps["n <Space>ux"] == "LSP - Toggle Diagnostics"'
 expect "Visual-mode maps: <Space>hs <Space>cf <Space>ca" "$out" \
     '.maps["x <Space>hs"] != "" and .maps["x <Space>cf"] == "Format buffer" and .maps["x <Space>ca"] == "LSP - Code Action"'
@@ -249,8 +251,10 @@ expect "<Space><Tab> opens a new tab page" "$out" \
     '.maps["n <Space><Tab>"] == "Keymaps - New tab page" and .tabs_opened == 1'
 expect "claudecode.nvim: <Space>C is its own prefix (Aerial keeps <Space>a)" "$out" \
     '.maps["n <Space>Cc"] == "Claude: toggle terminal" and .maps["n <Space>CC"] == "Claude: continue last session" and .maps["n <Space>Ca"] == "Claude: accept diff" and .maps["v <Space>Cs"] == "Claude: send selection" and .maps["n <Space>ao"] == "Aerial: toggle outline"'
-expect "grug-far on <Space>sr/sw, snacks scratch/zen on ss/sS/sz, none of the older <Space>s keys displaced" "$out" \
-    '.maps["n <Space>sr"] == "Search and replace (project)" and .maps["x <Space>sr"] == "Search and replace: selection" and .maps["n <Space>sw"] == "Search and replace: word under cursor" and .maps["n <Space>ss"] == "Snacks: toggle scratch buffer" and .maps["n <Space>sS"] == "Snacks: select scratch buffer" and .maps["n <Space>sz"] == "Snacks: zen mode" and .maps["n <Space>sn"] == "Snacks: notification history" and .maps["n <Space>sb"] != ""'
+expect "<Space>s is search/replace only (grug-far on sr/sw)" "$out" \
+    '.maps["n <Space>sr"] == "Search and replace (project)" and .maps["x <Space>sr"] == "Search and replace: selection" and .maps["n <Space>sw"] == "Search and replace: word under cursor" and ([.maps["n <Space>ss"], .maps["n <Space>sS"], .maps["n <Space>sz"], .maps["n <Space>sn"], .maps["n <Space>sb"]] == ["", "", "", "", ""])'
+expect "snacks notifier/scratch/zen under <Space>u" "$out" \
+    '.maps["n <Space>un"] == "Snacks: notification history" and .maps["n <Space>uN"] == "Snacks: dismiss notifications" and .maps["n <Space>us"] == "Snacks: toggle scratch buffer" and .maps["n <Space>uS"] == "Snacks: select scratch buffer" and .maps["n <Space>uz"] == "Snacks: zen mode"'
 expect "Undotree stays on <Space>uu" "$out" '.maps["n <Space>uu"] == "Undotree - Toggle undo history"'
 printf 'import os\n\nprint(os.sep)\nprint(os.name)\n' > "$s/py/refs.py"
 out="$(PROBE_REFJUMP=1,7 probe "$s/py" refs.py "basedpyright,ruff")"

@@ -20,7 +20,6 @@ return {
       { "<leader>xb", "<cmd>Trouble diagnostics toggle filter.buf=0<cr>", desc = "Trouble: buffer diagnostics" },
       { "<leader>xd", "<cmd>Trouble lsp_definitions toggle<cr>",      desc = "Trouble: LSP definitions" },
       { "<leader>xr", "<cmd>Trouble lsp_references toggle<cr>",       desc = "Trouble: LSP references" },
-      { "<leader>xs", "<cmd>Trouble lsp_document_symbols toggle<cr>", desc = "Trouble: document symbols" },
       { "<leader>xq", "<cmd>Trouble qflist toggle<cr>",               desc = "Trouble: quickfix list" },
       { "<leader>xl", "<cmd>Trouble loclist toggle<cr>",              desc = "Trouble: location list" },
     },

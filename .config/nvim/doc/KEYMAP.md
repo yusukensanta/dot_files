@@ -7,10 +7,10 @@
 **Design notes** (why these bindings, not defaults):
 - Leader is `<space>` — pressed with the thumb, so it is the cheapest key to reach (the old `,` was a middle-finger reach). `<space>` itself is nopped in Normal and Visual mode (`x`, not `v`: Select mode, used by snippet placeholders, still types a space), which only costs vim's built-in `<space>` (same as `l`). Vim's built-in `,` (repeat last `f`/`F`/`t`/`T`, reversed) is back, paired with `;`.
 - Local leader is `\` (vim's default leader) — kept distinct from leader specifically because octo.nvim ships ~80 `<localleader>` mappings scoped to its own buffers, several of which reuse the same 2-char suffix as unrelated global leader bindings (e.g. `ca`, `rr`, `rc`, `nr`, `nd`, `dc`) with completely different meaning. Same prefix for both would make those collide in muscle memory even though they never collide at runtime.
-- No number-row keys used in any shortcut — slower to reach than letter/symbol keys. Git-conflict's "none" action uses `cn`/`<space>gxn`, not the plugin's default digit-based `c0`.
+- No number-row keys used in any shortcut — slower to reach than letter/symbol keys.
 - `<C-h/j/k/l>` do direct window-focus switching (1 chord); `<C-w>` commands cover the rest.
 - blink.cmp completion nav uses `<C-p>`/`<C-n>` (vim's own native insert-completion convention: p=prev, n=next) — not `<C-l>`/`<C-k>`, which had directions backwards relative to vim's j/k up/down sense.
-- Git conflict-resolution keys live under `<space>gx*` (the conflict list is `<space>gxl`), separate from `<space>gc*` which is commit-only — avoids one prefix meaning two unrelated things.
+- Merge conflicts are resolved in Diffview's merge tool only (Neogit opens it for a conflicted file), with Diffview's own default keys — one conflict UI, not two.
 - `<C-b>` is never bound to anything (e.g. an alternate-buffer toggle) — it's the prefix key for tmux and other terminal multiplexers, so it never reaches Neovim when running inside one. Buffer next/prev use Neovim's default `]b`/`[b` instead (see Buffer Management below).
 - Prefer Neovim's defaults to a custom key for the same job: tab pages are `gt`/`gT` (opening one has no default key, so `<space><Tab>` runs `:tabnew`), tags `<C-]>`/`<C-t>` and `]t`/`[t`/`]T`/`[T`, buffers `]b`/`[b`, signature help `<C-s>` (insert) — none of those keys is rebound to something else. The deliberate exception is `<C-l>` (window nav, above); its default job, clearing the search highlight, moved to `<Esc>`.
 - No key is both a mapping and a prefix of longer mappings (e.g. lazy.nvim is `<space>L`, not `<space>l`, because `<space>lr`/`<space>li` exist): such a key only fires after `timeoutlen`.
@@ -94,7 +94,6 @@ Custom keymaps that supplement built-in defaults above.
 | `<space>wa` | n | Add workspace folder |
 | `<space>wr` | n | Remove workspace folder |
 | `<space>ws` | n | Workspace symbols |
-| `<space>q` | n | Open diagnostic list |
 | `<space>ux` | n | Toggle diagnostics |
 | `<space>uh` | n | Toggle inlay hints (on by default where the server provides them) |
 
@@ -230,27 +229,30 @@ Custom keymaps that supplement built-in defaults above.
 | `<space>gF` | n | File history |
 | `<space>gH` | n | Current file history |
 
-### Git Conflict
+> Plugin: `dlyongemallo/diffview-plus.nvim`, the maintained fork of
+> `sindrets/diffview.nvim` (same `:Diffview*` commands).
+
+### Merge conflicts (Diffview merge tool, plugin defaults)
+
+Buffer-local to the merge tool's windows, so `<space>ca` there is "choose all",
+not code action.
 
 | Key | Mode | Action |
 |-----|------|--------|
-| `<space>gxl` | n | List all conflicts |
-| `<space>gxo` | n | Choose ours |
-| `<space>gxt` | n | Choose theirs |
-| `<space>gxb` | n | Choose both |
-| `<space>gxn` | n | Choose none |
-| `]x` | n | Next conflict |
-| `[x` | n | Prev conflict |
+| `]x` / `[x` | n | Next / prev conflict |
+| `<space>co` / `<space>ct` | n | Choose ours / theirs |
+| `<space>cb` / `<space>ca` | n | Choose base / all |
+| `dx` | n | Delete the conflict region (choose none) |
+| `<space>cO` `<space>cT` `<space>cB` `<space>cA` `dX` | n | Same, for every conflict in the file |
 
-> The plugin's default buffer-local mappings (`co`/`ct`/`cb`/`c0`) are off:
-> they shadow the `c` operator (`ct{char}`, `cb`, ...) in conflicted buffers.
-
-### GitLinker
+### Git links (snacks.gitbrowse)
 
 | Key | Mode | Action |
 |-----|------|--------|
-| `<space>gy` | n, x | Yank git permalink |
-| `<space>gY` | n, x | Open git permalink in browser |
+| `<space>gy` | n, x | Yank permalink (current line or selection) |
+| `<space>gY` | n, x | Open permalink in browser |
+
+> The permalink pins the last commit that touched the file.
 
 ### Octo (GitHub PRs)
 
@@ -283,7 +285,6 @@ Requires `gh` CLI authenticated. Uses fzf-lua as picker.
 | `<space>xb` | n | Buffer diagnostics |
 | `<space>xd` | n | LSP definitions |
 | `<space>xr` | n | LSP references |
-| `<space>xs` | n | Document symbols |
 | `<space>xq` | n | Quickfix list |
 | `<space>xl` | n | Location list |
 | `<space>xt` | n | TODO list (todo-comments) |
@@ -321,21 +322,18 @@ Requires `gh` CLI authenticated. Uses fzf-lua as picker.
 
 ---
 
-## Illuminate (symbol highlighting)
+## References under the cursor (snacks.words)
 
 | Key | Mode | Action |
 |-----|------|--------|
 | `]u` | n | Next reference in this buffer (u = usage) |
 | `[u` | n | Prev reference in this buffer |
-| `<M-n>` | n | Next reference (plugin default) |
-| `<M-p>` | n | Prev reference (plugin default) |
-| `<M-i>` | o, x | Reference under cursor (text object, plugin default) |
 
 > Not `]]`/`[[`: the Python, Go, Rust, Java and Markdown ftplugins map those
 > buffer-locally, which would win over a global mapping. Not `]r`/`[r`: those
 > are Neovim's spelling motion (next/prev rare word).
-> `<M-…>` is Alt on Linux/Windows; on macOS, Option only reaches Neovim when
-> the terminal sends it as Alt (Alacritty: `option_as_alt`).
+> Highlights come from the LSP server (`textDocument/documentHighlight`), so
+> buffers with no server attached get none.
 
 ---
 
@@ -429,18 +427,6 @@ Requires `gh` CLI authenticated. Uses fzf-lua as picker.
 
 ---
 
-## Marks (marks.nvim — default bindings)
-
-| Key | Action |
-|-----|--------|
-| `m<letter>` | Set mark |
-| `'<letter>` | Jump to mark |
-| `dm<letter>` | Delete mark |
-| `m,` | Set next available mark |
-| `m;` | Toggle mark at cursor |
-
----
-
 ## Surround (nvim-surround — default bindings except visual)
 
 | Key | Mode | Action |
@@ -460,11 +446,13 @@ Requires `gh` CLI authenticated. Uses fzf-lua as picker.
 
 | Key | Mode | Action |
 |-----|------|--------|
-| `<space>sn` | n | Show notification history |
-| `<space>sd` | n | Dismiss all notifications |
-| `<space>ss` | n | Toggle scratch buffer (per project) |
-| `<space>sS` | n | Select a scratch buffer |
-| `<space>sz` | n | Zen mode |
+| `<space>un` | n | Show notification history |
+| `<space>uN` | n | Dismiss all notifications |
+| `<space>us` | n | Toggle scratch buffer (per project) |
+| `<space>uS` | n | Select a scratch buffer |
+| `<space>uz` | n | Zen mode |
+
+> LSP progress (indexing, analysis) shows as one updating notification.
 
 ---
 
@@ -504,16 +492,6 @@ Requires `gh` CLI authenticated. Uses fzf-lua as picker.
 | `<` | Collapse context |
 
 > Quickfix buffer is editable — modify text and `:w` to apply changes to source files.
-
----
-
-## Dropbar (winbar breadcrumbs)
-
-| Key | Mode | Action |
-|-----|------|--------|
-| `<space>sb` | n | Pick symbol in winbar (fuzzy jump) |
-
-> Winbar shows `File > Class > Method` at top of each window. Click any segment to open a drop-down picker.
 
 ---
 
