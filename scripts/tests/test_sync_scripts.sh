@@ -612,7 +612,7 @@ test_sync_restores_windows_nvim_plugins() {
     out="$(restore "$profile" --yes)"
     local pdir; pdir="$(cd "$profile" && pwd)"
     [[ "$(sed -n 1p "$work/nvim.args" 2>/dev/null)" == "$pdir --headless +Lazy! install +qa" ]] \
-        && sed -n 2p "$work/nvim.args" | grep -qx "$pdir --headless +Lazy! restore +Lazy! clean .*" \
+        && grep -qx "$pdir --headless +Lazy! restore +Lazy! clean .*" <<< "$(sed -n 2p "$work/nvim.args")" \
         && [[ "$out" == *"Windows-native Neovim"*"Plugins match lazy-lock.json"*"failures=0"* ]] \
         && cmp -s "$profile/AppData/Local/nvim/lazy-lock.json" "$SCRIPTS_DIR/../.config/nvim/lazy-lock.json" \
         || { good=false; echo "    restore: $out / $(cat "$work/nvim.args" 2>/dev/null)"; }
@@ -1947,7 +1947,7 @@ test_sync_clears_stale_caches() {
     out="$(run SYNC_SKIP=claude)"; rc=$?
     # install the missing plugins first, then restore + clean; the repo's lockfile is put back
     [[ "$(sed -n 1p "$work/nvim.args" 2>/dev/null)" == "--headless +Lazy! install +qa" ]] \
-        && sed -n 2p "$work/nvim.args" | grep -q '^--headless +Lazy! restore +Lazy! clean ' \
+        && grep -q '^--headless +Lazy! restore +Lazy! clean ' <<< "$(sed -n 2p "$work/nvim.args")" \
         && [[ "$rc" == 0 && "$out" == *"Plugins match lazy-lock.json"* ]] \
         && cmp -s "$h/.config/nvim/lazy-lock.json" "$SCRIPTS_DIR/../.config/nvim/lazy-lock.json" \
         || { good=false; echo "    restore not run in order or lockfile not put back (rc=$rc): $(cat "$work/nvim.args" 2>/dev/null)"; }
