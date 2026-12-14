@@ -29,32 +29,10 @@ file last, so a font set there would always override the preset.
 `font.toml` is generated, so `sync_here.sh` does not copy it back into the
 repo. To change a font's size or offset, edit the preset in `fonts/`.
 
-## Switching the font
+## Choosing, switching and adding a preset
 
-Set `ALACRITTY_FONT` in `~/.config/dot_files/install.local.sh` (untracked, per
-machine), then sync:
-
-```bash
-echo 'ALACRITTY_FONT=moralerspace' >> ~/.config/dot_files/install.local.sh
-./scripts/sync_to_host.sh
-```
-
-For a single run, `ALACRITTY_FONT=firacode ./scripts/sync_to_host.sh` wins
-over the file. An unknown name stops the sync before anything is copied.
-Restart Alacritty if an open window keeps the old font; a newly installed
-font is only picked up after a restart. On Windows (WSL), a font that was
-just installed may only load after you sign out of Windows and back in.
-
-To try a font in the running window without changing any file:
-
-```bash
-alacritty msg config 'font.normal.family="FiraCode Nerd Font"' 'font.size=14'
-alacritty msg config --reset   # back to the config file
-```
-
-To add a preset, put `fonts/<name>.toml` in the repo, add the name to
-`ALACRITTY_FONTS` in `scripts/lib/sync_common.sh`, and add its font to the
-`fonts` step of `scripts/install_libraries.sh`.
+See [Alacritty font](https://github.com/yusukensanta/dot_files#alacritty-font)
+in the top-level README.
 
 ## Installing the fonts
 

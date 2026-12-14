@@ -75,6 +75,70 @@ Per-machine choices for the install and sync scripts go in one untracked file, `
 
 `install_libraries.sh` supports Ubuntu/Debian (apt) and macOS (Homebrew), installing the rest in steps: `packages` (tmux, neovim, ...), `macos` (GNU tools and Alacritty, macOS only), `fonts` (the fonts of the Alacritty presets, only those missing and only where Alacritty runs, see [alacritty/README.md](alacritty/README.md)), `mise` (with several language runtimes; with Rust it also makes mise follow a project's `rust-toolchain.toml` and adds rust-analyzer + rust-src to the toolchain, see [Neovim: languages](https://github.com/yusukensanta/dot_files#neovim-languages)), `tpm`, `docker`, `cargo` (a few Rust tools) and `neovim` (its plugins). A step that fails does not stop the others; the failed steps are listed at the end and the exit status is non-zero.
 
+## Alacritty font
+
+Each machine uses one font preset from `alacritty/fonts/`. `sync_to_host.sh`
+copies the chosen preset next to `alacritty.toml` as `font.toml`. Don't edit
+`font.toml` by hand: the next sync replaces it.
+
+| Preset | Font | Size | Default on |
+|---|---|---|---|
+| `moralerspace` | [Moralerspace](https://github.com/yuru7/moralerspace) Neon HW | 11 | Linux, WSL |
+| `firacode` | [FiraCode Nerd Font](https://github.com/ryanoasis/nerd-fonts) | 14 | macOS |
+
+**Which one to pick.** If you read or write Japanese, use `moralerspace`: it
+draws each Japanese character exactly two columns wide. FiraCode has no
+Japanese glyphs, so the OS falls back to another font and the columns may not
+line up. Both include the Nerd Font icons that Starship and Neovim use. Alacritty
+does not draw ligatures, so FiraCode's ligatures don't show.
+
+**Choose a preset for this machine.** Set `ALACRITTY_FONT` in the untracked
+`~/.config/dot_files/install.local.sh`, then sync and restart Alacritty:
+
+```bash
+echo 'ALACRITTY_FONT=firacode' >> ~/.config/dot_files/install.local.sh
+./scripts/sync_to_host.sh
+```
+
+- For one sync only: `ALACRITTY_FONT=firacode ./scripts/sync_to_host.sh`. This
+  overrides the file.
+- A misspelled name stops the sync before anything is copied.
+- `install_libraries.sh` (its `fonts` step) installs the fonts of every preset,
+  so you can switch without installing anything first. On Windows, a font that
+  was just installed may only load after you sign out and back in.
+- WSL: the Windows-side Alacritty is found through `cmd.exe`. If
+  `/etc/wsl.conf` sets `appendWindowsPath=false`, `cmd.exe` is not on `PATH`
+  and the sync skips the Windows copy. Run it as
+  `PATH="$PATH:/mnt/c/Windows/System32" ./scripts/sync_to_host.sh`.
+
+**Try a font without changing any file.** This applies to the running
+Alacritty window only:
+
+```bash
+alacritty msg config 'font.normal.family="FiraCode Nerd Font"' 'font.size=14'
+alacritty msg config --reset   # back to the config file
+```
+
+**Change a preset's size or offset.** Edit `alacritty/fonts/<preset>.toml` and
+sync. The change applies to every machine that uses that preset.
+
+**Add a preset.**
+
+1. Create `alacritty/fonts/<name>.toml` with the same keys as the existing
+   presets: `[font] size`, `[font.normal] family` and `style`, and optionally
+   `[font.offset]`. `family` must be the name the OS knows the font by (Linux:
+   `fc-list : family`; Windows and macOS: the font's name in the system font
+   settings).
+2. Add `<name>` to `ALACRITTY_FONTS` in `scripts/lib/sync_common.sh`.
+3. Teach the `fonts` step of `scripts/install_libraries.sh` to install it: the
+   font's file names in `font_files`, a pinned release URL and its sha256 next
+   to `FIRACODE_URL`, the Homebrew cask, and the name in the `for preset in ...`
+   loop.
+4. Extend the fonts test in `scripts/tests/test_sync_scripts.sh` and run it.
+
+How `font.toml` is imported and why `alacritty.toml` must not set `[font]` is
+explained in [alacritty/README.md](alacritty/README.md).
+
 ## zsh startup time
 
 Every new shell prints `✨ ZSH loaded in <N>ms ⚡`: the time from the start of
