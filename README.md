@@ -317,7 +317,7 @@ command first:
 |---|---|---|
 | Push to the default branch or a protected one (including force, `--all`, `--mirror`) | denied | asks |
 | Other force-push, remote branch delete, tag push, push option that queues a GitLab auto-merge | asks | asks |
-| Merging: `gh pr merge`, `glab mr merge`, completing an `az repos pr` | asks | asks |
+| Merging: `gh pr merge` (except in a repo listed in `merge_allowed_repos`), `glab mr merge`, completing an `az repos pr` | asks | asks |
 | Deploying or publishing: `gh workflow run`, `gh release create` (or publishing a draft), `glab ci run` / `trigger` / `run-trig`, `glab schedule run`, `glab release create`, `az pipelines run` | asks | asks |
 | `gh api` / `glab api` writes that merge, change a branch or its protection, deploy or release; `az repos ref create` / `delete` | asks | asks |
 | Other push, commit, pull request creation, rerunning a CI job | allowed as before | allowed as before |
@@ -335,12 +335,27 @@ branch are always guarded; name others a machine deploys from in
 ```json
 {
   "personal_accounts": ["github.com/<your-account>"],
-  "protected_branches": ["develop", "production", "release/*"]
+  "protected_branches": ["develop", "production", "release/*"],
+  "merge_allowed_repos": ["github.com/<your-account>/<repo>"]
 }
 ```
 
-If that file is not valid JSON, has any other key or holds anything but lists of
-strings, every push asks and every repo counts as work.
+`merge_allowed_repos` lists repos (`host/owner/repo`) where `gh pr merge` runs
+without asking, for a repo whose own instructions let the agent merge its pull
+requests. It applies only when the guard can tell that the merge goes to a listed
+repo: through `--repo`, a pull request URL, or, with neither, every remote of the
+current directory, none of them with a `gh-resolved` other than `base`. It is
+off when `GH_REPO` or `GH_HOST` appears in the command or the environment, when
+an assignment or wrapper (`GIT_DIR=`, `env -C`, `timeout`) precedes `gh`, or when
+an earlier part of the command exports, sources or evals anything, runs
+`git remote`, `git config` (directly or through an alias) or `gh repo set-default`,
+or passes `git` or `gh` a word known only when it runs (`$X`). A `cd` in a
+pipeline or in the background makes the directory unknown. Every other row of the
+table still applies.
+
+If that file is not valid JSON, has any other key, holds anything but lists of
+strings, or names a repo that is not `host/owner/repo`, every push and every merge
+asks and every repo counts as work.
 
 Register it in `~/.claude/settings.json`, only after `sync_to_host.sh` has
 installed the script (a registered but missing script blocks every shell
