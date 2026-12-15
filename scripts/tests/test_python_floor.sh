@@ -167,7 +167,8 @@ test_old_python_is_refused() {
     [[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.hookSpecificOutput.additionalContext | test("older than 3.14")' >/dev/null \
         || { good=false; echo "    lint_on_edit ($rc): $out"; }
     for f in claude/scripts/hagent.py claude/scripts/usage_report.py scripts/tests/zsh_pty_check.py \
-        scripts/tests/test_hagent.py scripts/tests/test_git_guard.py scripts/tests/test_lint_on_edit.py; do
+        scripts/tests/test_hagent.py scripts/tests/test_git_guard.py scripts/tests/test_lint_on_edit.py \
+        scripts/tests/test_usage_report.py; do
         out="$(HOME="$work" "$py" "$ROOT/$f" --help 2>&1 < /dev/null)"; rc=$?
         [[ $rc -ne 0 && "$out" == *"Python 3.14 or newer"* ]] || { good=false; echo "    $f ($rc): $out"; }
     done

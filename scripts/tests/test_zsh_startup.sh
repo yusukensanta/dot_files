@@ -83,6 +83,26 @@ for f in "$XDG_CONFIG_HOME"/zsh/*.zsh; do
 done
 echo
 
+# A full compinit does not rewrite an unchanged dump, so without a touch a
+# day-old dump would stay "old" and every later shell would run the full
+# (twice as slow) compinit. Own ZDOTDIR, so the repo's dump is not aged.
+echo "--- completion dump: a full compinit restarts its 24h clock ---"
+compdump_dir="$WORKDIR/compdump"
+mkdir -p "$compdump_dir"
+compdump_out="$(ZDOTDIR="$compdump_dir" zsh -f -c '
+    autoload -Uz compinit; compinit -d "$ZDOTDIR/.zcompdump"
+    touch -t 202001010000 "$ZDOTDIR/.zcompdump"
+    setopt extendedglob
+    source "$1" >/dev/null 2>&1
+    [[ -n $ZDOTDIR/.zcompdump(#qN.mh+24) ]] && print stale || print fresh
+' zsh "$XDG_CONFIG_HOME/zsh/03-completion.zsh" 2>&1 | tail -1)"
+if [[ "$compdump_out" == fresh ]]; then
+    pass "a day-old .zcompdump is refreshed by the full compinit"
+else
+    fail "a day-old .zcompdump stays old after the full compinit ($compdump_out): every shell would run the slow compinit"
+fi
+echo
+
 # The expansion rules themselves (command position, cursor marker, quoting)
 # need no terminal: test_abbr_expand.zsh drives the function directly. The
 # key bindings are exercised for real in the pty section further down.

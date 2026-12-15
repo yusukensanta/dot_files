@@ -10,7 +10,14 @@ if sys.version_info < (3, 14):
     sys.exit(f"usage_report needs Python 3.14 or newer, not {sys.version.split()[0]}; "
              "run it with claude/scripts/pyrun")
 
-import argparse, collections, datetime as dt, glob, json, os, statistics, sys
+import argparse
+import collections
+import datetime as dt
+import glob
+import json
+import os
+import re
+import statistics
 
 CONFIG_PATH = os.environ.get("CLAUDE_USAGE_CONFIG", "~/.claude/usage-tuning.json")
 
@@ -41,8 +48,15 @@ def load_sources():
     return out
 
 
-SOURCES = load_sources()
 BAND = 300_000  # context size considered "long"
+
+# Calls made from inside a REPL script are logged as one REPL tool_use whose
+# input is the script, so the tools it calls only show up in its code.
+REPL_SKILL = re.compile(r"""\bSkill\(\s*\{\s*["']?skill["']?\s*:\s*["'`]([^"'`]+)["'`]""")
+REPL_MCP = re.compile(r"""\bmcp__([A-Za-z0-9_.-]+?)__[A-Za-z0-9_-]+""")
+# A skill started by typing /name is no tool call at all: the user message
+# carries <command-name>/name</command-name>.
+SLASH = re.compile(r"<command-name>/([^<\s]+)</command-name>")
 
 
 def cost(u):
@@ -55,22 +69,57 @@ def ctx(u):
             + u.get("cache_read_input_tokens", 0))
 
 
-def scan(cutoff):
+def configured_skills(sources):
+    """{side: set of skill names}: user skills by folder name, plugin skills
+    as plugin:skill (any cached version), the names Skill calls use."""
+    out = {}
+    for side, src in sources.items():
+        names = set()
+        for f in glob.glob(os.path.join(src["claude_dir"], "skills", "*", "SKILL.md")):
+            names.add(os.path.basename(os.path.dirname(f)))
+        pattern = os.path.join(src["claude_dir"], "plugins", "cache", "*", "*", "*", "skills", "*", "SKILL.md")
+        for f in glob.glob(pattern):
+            parts = f.split(os.sep)
+            names.add(f"{parts[-5]}:{parts[-2]}")
+        out[side] = names
+    return out
+
+
+def _lines(path):
+    """The file's lines, streamed: transcripts can be large."""
+    with open(path, errors="ignore") as fh:
+        yield from fh
+
+
+def scan(cutoff, sources, known_skills=None):
+    """known_skills ({side: names}) decides which /commands count as skills;
+    without it every /command does."""
     sess, reads, mcp, skills = [], collections.Counter(), collections.Counter(), collections.Counter()
-    for side, src in SOURCES.items():
+    for side, src in sources.items():
+        known = (known_skills or {}).get(side)
         root = src["projects"]
         for f in glob.glob(root + "/**/*.jsonl", recursive=True):
             if os.path.getmtime(f) < cutoff.timestamp():
                 continue
             seen, first_ctx, per_read = {}, None, collections.Counter()
-            for line in open(f, errors="ignore"):
+            for line in _lines(f):
                 try:
                     d = json.loads(line)
                 except ValueError:
                     continue
-                if d.get("type") != "assistant" or d.get("timestamp", "") < cutoff.isoformat():
+                if d.get("timestamp", "") < cutoff.isoformat():
                     continue
                 m = d.get("message") or {}
+                if d.get("type") == "user":
+                    text = m.get("content")
+                    if isinstance(text, list):
+                        text = " ".join(b.get("text", "") for b in text if isinstance(b, dict))
+                    for name in SLASH.findall(text or ""):
+                        if known is None or name in known:
+                            skills[(side, name)] += 1
+                    continue
+                if d.get("type") != "assistant":
+                    continue
                 u = m.get("usage")
                 if u and m.get("id") not in seen:
                     seen[m.get("id")] = u
@@ -85,6 +134,12 @@ def scan(cutoff):
                         mcp[(side, n.split("__")[1])] += 1
                     elif n == "Skill":
                         skills[(side, b["input"].get("skill"))] += 1
+                    elif n == "REPL":
+                        code = str(b["input"].get("code", ""))
+                        for name in REPL_SKILL.findall(code):
+                            skills[(side, name)] += 1
+                        for server in REPL_MCP.findall(code):
+                            mcp[(side, server)] += 1
             if not seen:
                 continue
             for p, c in per_read.items():
@@ -99,28 +154,32 @@ def scan(cutoff):
     return sess, reads, mcp, skills
 
 
-def configured_mcp():
+def configured_mcp(sources):
     out = {}
-    for side, src in SOURCES.items():
+    for side, src in sources.items():
         try:
-            out[side] = list(json.load(open(src["config"])).get("mcpServers", {}))
+            with open(src["config"]) as fh:
+                out[side] = list(json.load(fh).get("mcpServers", {}))
         except (OSError, ValueError):
             out[side] = []
     return out
 
 
-def main():
+def main(argv=None, sources=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--out")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
+    if sources is None:
+        sources = load_sources()
     cutoff = dt.datetime.now(dt.UTC) - dt.timedelta(days=a.days)
-    sess, reads, mcp, skills = scan(cutoff)
+    known = configured_skills(sources)
+    sess, reads, mcp, skills = scan(cutoff, sources, known)
     tot = sum(s["cost"] for s in sess) or 1
     L = [f"# Claude Code usage report ({dt.date.today()}, last {a.days} days)", "",
          f"Sessions/files: {len(sess)}; cost units: {tot/1e6:.1f}M (input-price equivalent)", "",
          "## Sources (claude_dir = where that side's settings.json and CLAUDE.md live)",
-         *[f"- {k}: {v['claude_dir']}" for k, v in SOURCES.items()], ""]
+         *[f"- {k}: {v['claude_dir']}" for k, v in sources.items()], ""]
     byp = collections.defaultdict(float)
     for s in sess:
         byp[(s["side"], s["proj"][-40:])] += s["cost"]
@@ -140,14 +199,25 @@ def main():
     L += ["", "## Full-file Reads repeated 3+ times (extra reads)"]
     L += [f"- {k[0]} {k[1][-60:]}: +{v}" for k, v in reads.most_common(6)] or ["- none"]
     L += ["", "## Configured user MCP servers with no calls this period"]
-    cfg = configured_mcp()
+    cfg = configured_mcp(sources)
     for side, names in cfg.items():
         unused = [n for n in names if (side, n) not in mcp]
         L.append(f"- {side}: {', '.join(unused) or 'none'}")
-    L += ["", "## Skill use (top 8)", *[f"- {k[0]} {k[1]}: {v}" for k, v in skills.most_common(8)]]
+    # Every skill seen, then the installed ones with none: usage-tuning acts
+    # only on that second list, never on what is missing from the first.
+    L += ["", "## Skill use (Skill calls, REPL tools.Skill and /commands)",
+          *[f"- {k[0]} {k[1]}: {v}" for k, v in skills.most_common()]]
+    if not skills:
+        L.append("- none")
+    L += ["", "## Installed skills with no use this period"]
+    for side, names in known.items():
+        unused = sorted(n for n in names if (side, n) not in skills)
+        L.append(f"- {side}: {', '.join(unused) or 'none'}")
     text = "\n".join(L) + "\n"
     if a.out:
-        open(a.out, "w").write(text)
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        with open(a.out, "w") as fh:
+            fh.write(text)
     print(text)
 
 
