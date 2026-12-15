@@ -70,10 +70,6 @@ jobs:
       - name: Install zsh and its tools with the bootstrap script
         env:
           XDG_CONFIG_HOME: ${{ github.workspace }}/.config
-          # sheldon's installer asks the GitHub API for the latest release;
-          # unauthenticated calls from shared runners get rate-limited. Only
-          # this step gets the token.
-          GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/install_zsh_tools.sh
 
       # The script installs starship, sheldon and (when apt's is too old)

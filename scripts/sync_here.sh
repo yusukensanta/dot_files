@@ -204,6 +204,47 @@ pull_claude_config() {
     return 0
 }
 
+# The keys a shared git config must never carry into this public repo:
+# identity, credentials and signing, per-host URL rewrites and HTTP settings
+# (tokens in extraheader), and includes (paths, and whatever they pull in).
+# git prints section names in lower case (includeIf -> includeif).
+GIT_CONFIG_PRIVATE_KEYS='^(user|credential|url|http|gpg|include|includeif|sendemail|github|lfs|remote)\.|^core\.sshcommand$'
+
+# git_config_private_keys FILE: prints the keys of FILE that match
+# GIT_CONFIG_PRIVATE_KEYS, one per line (names only, never values); fails
+# when git cannot read FILE.
+git_config_private_keys() {
+    local keys
+    keys="$(git config --file "$1" --no-includes --name-only --list)" || return 1
+    grep -E "$GIT_CONFIG_PRIVATE_KEYS" <<< "$keys" | sort -u
+    return 0
+}
+
+# pull_git_config SRC DEST: copies the host's shared git config into the
+# repo, unless it holds a private key (see above) or cannot be read; then it
+# is left out, the keys are named with how to move them, and the rest of the
+# sync goes on (the run ends non-zero).
+pull_git_config() {
+    local src="$1" dest="$2" keys key
+    if ! keys="$(git_config_private_keys "$src" 2>/dev/null)"; then
+        echo ""
+        echo "⚠️  Not copying $src: git cannot read it"
+        FAILURES=$((FAILURES + 1))
+        return
+    fi
+    if [[ -n "$keys" ]]; then
+        echo ""
+        echo "⚠️  Not copying $src into the repo (it is public): it has these per-machine keys:"
+        while IFS= read -r key; do echo "     $key"; done <<< "$keys"
+        echo "   Move them to ~/.gitconfig, which git reads as well and this sync never copies:"
+        echo "   copy each entry over (git config --file ~/.gitconfig <key> <value>), then remove"
+        echo "   it here (git config --file $src --unset-all <key>), and run this script again."
+        FAILURES=$((FAILURES + 1))
+        return
+    fi
+    sync_file "$src" "$dest"
+}
+
 # Everything below actually performs the sync, wrapped in main() so this
 # file can also be sourced (e.g. by scripts/tests/) to reuse the functions
 # above — backup_opts_for, manual_backup_if_openrsync, sync_file,
@@ -234,7 +275,7 @@ is_sync_skipped starship || sync_file "$HOME/.config/starship.toml" "$REPO_DIR/.
 # all git config in ~/.gitconfig), which is not a failure. Each part on its
 # own, so a host without the hooks never empties the repo's copy.
 if ! sync_skipped git; then
-    [[ -f "$HOME/.config/git/config" ]] && sync_file "$HOME/.config/git/config" "$REPO_DIR/.config/git/config"
+    [[ -f "$HOME/.config/git/config" ]] && pull_git_config "$HOME/.config/git/config" "$REPO_DIR/.config/git/config"
     [[ -f "$HOME/.config/git/ignore" ]] && sync_file "$HOME/.config/git/ignore" "$REPO_DIR/.config/git/ignore"
     [[ -d "$HOME/.config/git/hooks" ]] && sync_file "$HOME/.config/git/hooks" "$REPO_DIR/.config/git/hooks"
 fi
