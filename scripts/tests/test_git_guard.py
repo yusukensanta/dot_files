@@ -316,6 +316,126 @@ class PushRules(GuardCase):
         self.assert_all("deny", ["git push --tags; git push origin main"])
 
 
+class HiddenDirectories(GuardCase):
+    """Ways a command moves git to another repo than the one in front of it.
+
+    The current repo is on a feature branch; `b` inside it is a work repo on main.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.feature()
+        self.other = self.repo / "b"
+        self.other.mkdir()
+        for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "init"),
+                     ("remote", "add", "origin", WORK_URL),
+                     ("update-ref", "refs/remotes/origin/main", "HEAD"),
+                     ("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")):
+            subprocess.run(["git", "-C", str(self.other), *args], check=True, capture_output=True)
+
+    def test_wrapper_directory_options_are_followed(self):
+        moved = [
+            "env -C b git push", "env --chdir=b git push", "env --chdir b git push",
+            "env -Cb git push", "env -iC b git push", "env --ch=b git push",
+            "env -u X -C b git push",            "sudo -D b git push", "sudo --chdir=b git push", "sudo --chdir b git push",
+            "sudo -Db git push", "sudo -u bob -D b git push", "sudo --chd b git push",
+            "timeout 5 env -C b git push", "nice env -C b git push",
+            "env -C b bash -c 'git push'", "env -C b sudo git push",
+            "env -S '-C b git push'", "env --split-string='-C b git push'",
+            "env -C b env git push", "nohup env -C b git push &", "env -C b -- git push",
+        ]
+        self.assert_all("deny", moved)
+        # the directory is resolved, not just unknown: from b back to the feature repo
+        self.assert_all(None, [f"env -C {self.repo} git push", f"sudo -D {self.repo} git push",
+                               "env -C .. git push"], cwd=self.other)
+
+    def test_unknown_wrapper_directory_asks(self):
+        self.assert_all("ask", [
+            "env -C $D git push", "env -C nowhere git push", 'env --chdir="$D" git push',
+            "sudo -i git push", "sudo --login git push", "sudo -R / git push",
+            "sudo --chroot=/ git push", "sudo --ch=b git push",
+            "find . -execdir git push \\;", "find . -okdir git push \\;",
+            "env $X git push", "env -u GIT_DIR git push", "env -S \"$S\" git push",
+            "env -$X git push", "builtin popd; git push", "time cd b && git push",
+            "time eval cd b; git push",
+        ])
+
+    def test_cd_through_a_builtin_moves_the_shell(self):
+        self.assert_all("deny", [
+            "builtin cd b && git push", "command cd b && git push",
+            "builtin pushd b && git push", "command builtin cd b; git push",
+            "cd b; git push", "cd b && git push", "pushd b && git push", "(cd b && git push)",
+            "eval 'cd b'; git push", "builtin eval cd b; git push", "cd -- b && git push",
+        ])
+        # an external program named cd cannot move the shell
+        self.assert_all(None, ["env cd b; git push", "sudo cd b && git push",
+                               "command -v cd && git push", "(cd b); git push",
+                               "find . -exec cd b \\;; git push",
+                               "/usr/bin/command cd b; git push", "time eval true; git push"])
+
+    def test_git_environment_changes_make_the_repo_unknown(self):
+        self.assert_all("ask", [
+            "export GIT_DIR=b/.git; git push", "export GIT_WORK_TREE=b GIT_DIR=b/.git && git push",
+            "declare -x GIT_DIR=b/.git; git push", "typeset -x GIT_DIR=b/.git; git push",
+            "readonly GIT_DIR=b/.git; git push", "export GIT_DIR; git push",
+            "GIT_DIR=b/.git; git push", "GIT_DIR=b/.git\ngit push",
+            "GIT_WORK_TREE=b GIT_DIR=b/.git; git push",
+            "export GIT_COMMON_DIR=b/.git; git push", "export GIT_INDEX_FILE=x; git push",
+            "export GIT_CONFIG_PARAMETERS=\"'push.default'='matching'\"; git push",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=matching git push",
+            "env GIT_DIR=b/.git git push", "sudo GIT_DIR=b/.git git push",
+            "command export GIT_DIR=b/.git; git push", "builtin export GIT_DIR=b/.git; git push",
+            "eval 'export GIT_DIR=b/.git'; git push", 'eval "$X"; git push',
+            "source ./env.sh; git push", ". ./env.sh && git push",
+            'export "$V"=b/.git; git push', "$X GIT_DIR=b/.git; git push",
+            "unset GIT_DIR; git push", "set -k; git push GIT_DIR=b/.git",
+            "bash -c 'export GIT_DIR=b/.git; git push'",
+            'git() { command git -C b "$@"; }; git push',
+            'function git { command git -C b "$@"; }; git push',
+            "alias git='git -C b'\ngit push",
+        ])
+        self.assert_all(None, [
+            "export GIT_EDITOR=true; git push", "GIT_TERMINAL_PROMPT=0 git push",
+            "export FOO=1; git push", "X=1; git push", "git push; export GIT_DIR=b/.git",
+            "set -euo pipefail; git push", "GIT_PAGER=cat git log; git push",
+            "export GIT_AUTHOR_NAME=x GIT_TRACE=1; git push", '"$DIR"/run.sh; git push',
+        ])
+
+    def test_sudo_and_doas_shells_read_the_command(self):
+        self.assert_all("deny", [
+            "sudo -s 'git push origin main'", "sudo --shell 'git push origin main'",
+            "doas -s 'git push origin main'", "sudo -s 'cd b && git push'",
+            "sudo -u bob -s git push origin main", "sudo -s -- 'git push origin main'",
+            "sudo -s git push origin main", "env -C b sudo -s 'git push'",
+        ])
+        self.assert_all("ask", [
+            "sudo -i 'git push origin main'", "sudo --login 'git push'",
+            "sudo -s 'git push origin $B'", "GIT_DIR=b/.git sudo -s 'git push'",
+            "sudo 'git push origin main'", "doas 'git push origin main'",
+            "env 'git push origin main'",
+        ])
+        self.assert_all(None, ["sudo -s", "sudo -s 'git status'", "sudo 'ls -l'"])
+
+    def test_sourcing_through_a_builtin_is_seen(self):
+        self.assert_all("ask", [
+            "builtin . ./env.sh && git push", "command . ./env.sh && git push",
+            "builtin source ./env.sh; git push", "command -p . ./env.sh; git push",
+        ])
+        self.assert_all("deny", ["command find . -exec git push origin main \\;",
+                                 "builtin cd . && git push origin main"])
+
+    def test_other_wrappers_are_seen_through(self):
+        self.assert_all("deny", [
+            "cd b && " + command for command in (
+                "doas git push", "doas -u root git push", "chrt -o 0 git push",
+                "ionice -c3 git push", "taskset -c 0 git push", "nohup git push",
+                "stdbuf -oL git push", "nice -n 5 git push", "setsid git push",
+                "sudo -u git git push", "find . -name git -exec git push \\;",
+                "command -p git push", "exec git push",
+            )
+        ])
+
+
 class MergeRules(GuardCase):
     def test_merges_ask_in_work_and_personal_repos(self):
         commands = [
