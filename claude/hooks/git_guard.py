@@ -65,6 +65,7 @@ class Command:
     def __init__(self) -> None:
         self.words: list[Word] = []
         self.subshells: list[list[Command]] = []
+        self.alone = True  # False in a pipeline or the background: a `cd` there stays put
 
 
 class _Reader:
@@ -78,6 +79,7 @@ class _Reader:
         self.dynamic = False
         self.redirect = False
         self.heredocs: list[tuple[str, bool, Command]] = []
+        self.piped = False  # the next command reads a pipe
 
     def add(self, text: str, dynamic: bool = False) -> None:
         if self.chars is None:
@@ -100,6 +102,8 @@ class _Reader:
         self.end_word()
         self.redirect = False
         if self.command.words or self.command.subshells:
+            if self.piped:
+                self.command.alone, self.piped = False, False
             self.commands.append(self.command)
         self.command = Command()
 
@@ -155,7 +159,15 @@ class _Reader:
                 self.heredoc()
             elif char in "<>" or (char == "&" and rest == ">"):
                 self.redirection()
-            elif char in ";&|)":
+            elif char in "&|" and rest == char:  # && and ||
+                self.end_command()
+                self.i += 2
+            elif char in "&|":
+                self.command.alone = False
+                self.end_command()
+                self.piped = self.piped or char == "|"
+                self.i += 1
+            elif char in ";)":
                 self.end_command()
                 self.i += 1
             elif char == "(":
@@ -556,6 +568,9 @@ def subcommand(args: list[Word]) -> list[str]:
 
 
 MERGES_PR = ask("merges a pull request")
+# Commands that may change the environment gh runs in for the rest of the command.
+ENV_CHANGERS = {"export", "declare", "typeset", "local", "readonly", "set", "unset",
+                "source", ".", "eval", "alias"}
 # `gh pr merge` options that take a value (the rest are switches), and the repo flag.
 PR_MERGE_LONG_VALUES = {"author-email", "body", "body-file", "match-head-commit", "subject", "repo"}
 PR_MERGE_SHORT_VALUES = {"A", "b", "F", "t", "R"}
@@ -590,6 +605,8 @@ def gh_pr_merge_target(args: list[Word]) -> tuple[bool, str | None]:
     selectors: list[Word] = []
     rest = iter(args)
     for arg in rest:
+        if arg.dynamic and arg.startswith("-"):
+            return False, None  # `-$X` may be any flag
         if arg == "--":
             selectors += rest
         elif arg.startswith("--"):
@@ -602,8 +619,9 @@ def gh_pr_merge_target(args: list[Word]) -> tuple[bool, str | None]:
             # A cluster of switches; a letter that takes a value ends it (`-dRo/r`, `-dR o/r`).
             for at, letter in enumerate(arg[1:], start=1):
                 if letter in PR_MERGE_SHORT_VALUES:
-                    tail = suffix(arg, at + 1 + (arg[at + 1:at + 2] == "="))
-                    value = tail if tail else next(rest, Word(""))
+                    attached = arg[at + 1:at + 2] == "="  # `-R=` sets an empty value
+                    tail = suffix(arg, at + 1 + attached)
+                    value = tail if tail or attached else next(rest, Word(""))
                     if letter == "R":
                         repos.append(gh_repo_flag(value))
                     break
@@ -809,9 +827,13 @@ class Shell:
         self.cwd, self.config, self.depth = cwd, config, depth
         # Shared with subshells: a branch switch there moves this shell too.
         self.switched = switched if switched is not None else [False]
+        # Shared with subshells: something earlier may have changed gh's environment or remotes.
+        self.gh_context_changed = [False]
 
     def child(self) -> Shell:
-        return Shell(self.cwd, self.config, self.switched, self.depth + 1)
+        child = Shell(self.cwd, self.config, self.switched, self.depth + 1)
+        child.gh_context_changed = self.gh_context_changed
+        return child
 
     def run(self, commands: list[Command]) -> list[Verdict]:
         if self.depth > 8:
@@ -820,7 +842,7 @@ class Shell:
         for command in commands:
             for subshell in command.subshells:
                 found += self.child().run(subshell)
-            found += self.judge(command.words)
+            found += self.judge(command.words, command.alone)
         return found
 
     def resolve(self, base: str | None, target: Word) -> str | None:
@@ -833,7 +855,7 @@ class Shell:
             path = os.path.join(base, path)
         return path if os.path.isdir(path) else None
 
-    def judge(self, words: list[Word]) -> list[Verdict]:
+    def judge(self, words: list[Word], alone: bool = True) -> list[Verdict]:
         start = 0
         while start < len(words) and (words[start] in KEYWORDS or ASSIGNMENT.match(words[start])):
             start += 1
@@ -850,9 +872,17 @@ class Shell:
                 words = words + [unknown]
             env, words = env + words[:at], words[at:]
         if not words:
+            if any(w not in KEYWORDS for w in env):  # a bare assignment, exported or not
+                self.gh_context_changed[0] = True
             return []
         name, args = os.path.basename(words[0]), words[1:]
-        if name in ("cd", "pushd"):
+        if name in ENV_CHANGERS or (name == "git" and {"remote", "config"} & set(args)) or (
+            name == "gh" and "set-default" in args
+        ):
+            self.gh_context_changed[0] = True
+        if name in ("cd", "pushd", "popd") and not alone:
+            pass  # runs in a subshell, so this shell stays where it is
+        elif name in ("cd", "pushd"):
             targets = [a for a in args if a == "-" or not a.startswith("-")]
             self.cwd = self.resolve(self.cwd, targets[0] if targets else Word("~"))
         elif name == "popd":
@@ -870,15 +900,20 @@ class Shell:
             if "checkout" in args and ("pr" in args or "mr" in args):
                 self.switched[0] = True
             verdict = JUDGES[name](args)
-            if verdict == MERGES_PR and name == "gh" and self.merge_allowed(args):
+            if verdict == MERGES_PR and name == "gh" and self.merge_allowed(args, env):
                 return []
             return [verdict] if verdict else []
         return []
 
-    def merge_allowed(self, args: list[Word]) -> bool:
-        """Whether this `gh pr merge` acts only on a repo in merge_allowed_repos."""
+    def merge_allowed(self, args: list[Word], env: list[Word]) -> bool:
+        """Whether this `gh pr merge` acts only on a repo in merge_allowed_repos.
+
+        Anything that may change what gh reads turns the exception off: an
+        assignment or wrapper before gh (GH_REPO, GIT_DIR, `env -C`), or an
+        earlier export, source, eval, `git remote`/`config` or `gh repo set-default`.
+        """
         allowed = self.config.merge_allowed
-        if not allowed:
+        if not allowed or self.gh_context_changed[0] or any(w not in KEYWORDS for w in env):
             return False
         readable, named = gh_pr_merge_target(args)
         if not readable:
@@ -889,6 +924,10 @@ class Shell:
             return False
         # gh picks one of the remotes; allow only when every one of them is listed.
         repo = Repo(self.cwd, [])
+        # `gh repo set-default` marks one remote "base"; any other value names another repo.
+        resolved = repo.query("config", "--get-regexp", r"^remote\..*\.gh-resolved$") or ""
+        if any(line.split(" ", 1)[-1] != "base" for line in resolved.splitlines()):
+            return False
         remotes = (repo.query("remote") or "").split()
         urls = [url for remote in remotes
                 for url in (repo.query("remote", "get-url", "--all", remote) or "").splitlines()]

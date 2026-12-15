@@ -344,8 +344,12 @@ branch are always guarded; name others a machine deploys from in
 without asking, for a repo whose own instructions let the agent merge its pull
 requests. It applies only when the guard can tell that the merge goes to a listed
 repo: through `--repo`, a pull request URL, or, with neither, every remote of the
-current directory. `GH_REPO` or `GH_HOST` anywhere in the command or the
-environment turns the exception off. Every other row of the table still applies.
+current directory, none of them with a `gh-resolved` other than `base`. It is
+off when `GH_REPO` or `GH_HOST` appears in the command or the environment, when
+an assignment or wrapper (`GIT_DIR=`, `env -C`, `timeout`) precedes `gh`, or when
+an earlier part of the command exports, sources or evals anything, or runs
+`git remote`, `git config` or `gh repo set-default`. Every other row of the table
+still applies.
 
 If that file is not valid JSON, has any other key, holds anything but lists of
 strings, or names a repo that is not `host/owner/repo`, every push and every merge

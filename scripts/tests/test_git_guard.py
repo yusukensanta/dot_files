@@ -401,6 +401,43 @@ class MergeAllowedRepos(GuardCase):
             "cd /tmp && gh pr merge 5", "cd \"$DIR\" && gh pr merge 5",
         ])
 
+    def test_what_changes_gh_context_asks(self):
+        self.assert_all("ask", [
+            "gh pr merge -$(echo R) acme/other", "gh pr merge --$X acme/other",
+            "gh pr merge -R= acme/app",
+            "env 'GH_R'EPO=acme/other gh pr merge 5", "env GH_$(echo REPO)=x gh pr merge 5",
+            "GIT_DIR=/elsewhere/.git gh pr merge 5", "env -C /elsewhere gh pr merge 5",
+            "timeout 60 gh pr merge 5", "X=1; gh pr merge 5",
+            "declare -x G=1; gh pr merge 5", "set -a; gh pr merge 5", "source .envrc && gh pr merge 5",
+            ". ./env.sh; gh pr merge 5", "eval true; gh pr merge 5",
+            "git remote set-url origin https://github.com/acme/other && gh pr merge 5",
+            "git config remote.origin.url x; gh pr merge 5",
+            "gh repo set-default acme/other; gh pr merge 5",
+            "bash -c 'export G=1; gh pr merge 5'",
+        ])
+        self.assert_all(None, [
+            "if gh pr checks 5; then gh pr merge 5; fi",
+            "gh pr merge 5 && git remote -v",  # after the merge, too late to matter
+        ])
+
+    def test_cd_in_a_pipeline_or_background_does_not_move(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        subprocess.run(["git", "-C", str(other), "init", "-q"], check=True)
+        for command in (f"cd {self.repo} | gh pr merge 5", f"cd {self.repo} & gh pr merge 5",
+                        f"cd {self.repo} |& gh pr merge 5", f"true | cd {self.repo}; gh pr merge 5"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command, cwd=other), "ask")
+        self.assertIsNone(self.decide(f"cd {self.repo} && gh pr merge 5", cwd=other))
+        self.assertIsNone(self.decide(f"false || cd {self.repo}; gh pr merge 5", cwd=other))
+
+    def test_gh_resolved_must_be_base(self):
+        self.git("config", "remote.origin.gh-resolved", "base")
+        self.assert_all(None, ["gh pr merge 5"])
+        self.git("config", "remote.origin.gh-resolved", "acme/other")
+        self.assert_all("ask", ["gh pr merge 5"])
+        self.assert_all(None, ["gh pr merge -R acme/app 5"])
+
     def test_only_pr_merge_is_exempt(self):
         self.assert_all("ask", [
             "gh api -X PUT repos/acme/app/pulls/5/merge", "gh workflow run deploy.yml",
