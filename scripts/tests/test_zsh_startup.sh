@@ -129,6 +129,20 @@ else
 fi
 echo
 
+echo "--- autosuggestion style is a fixed colour, not a themeable palette slot ---"
+# The plugin's default is fg=8 (bright black), which each terminal theme
+# remaps, and on some it is as light as the typed text. A 256-colour index
+# from 16 up or a #rrggbb colour looks the same on every theme.
+# shellcheck disable=SC2016  # expanded by zsh
+suggest_style="$(zsh -i -c 'print -r -- "STYLE=$ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE"' 2>/dev/null | grep -a '^STYLE=' | tail -1 | tr -d '\r')"
+suggest_style="${suggest_style#STYLE=}"
+if [[ "$suggest_style" =~ (^|,)fg=(#[0-9a-fA-F]{6}|1[6-9]|[2-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])(,|$) ]]; then
+    pass "ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE=$suggest_style"
+else
+    fail "ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='$suggest_style' — expected fg= a 256-colour index 16-255 or #rrggbb"
+fi
+echo
+
 echo "--- cache reuse: a second warm run must not re-invoke sheldon ---"
 chatter="$(zsh -i -c exit 2>&1 >/dev/null | grep -Ec 'LOADED |CHECKED |LOCKED ' || true)"
 if [[ "$chatter" -eq 0 ]]; then
