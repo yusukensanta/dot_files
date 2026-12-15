@@ -536,8 +536,17 @@ install_cargo_tools() {
 # Then the plugins (lazy.nvim, see .config/nvim/lua/config/lazy.lua), at the
 # commits in the repo's lazy-lock.json: never `Lazy sync`/`update`, which
 # move every plugin past the lockfile and rewrite it.
+#
+# pynvim is optional (only remote plugins use it), so a missing pip or a
+# refused install (distro Python under PEP 668, mise skipped or without
+# python) is a warning: it must not stop the plugin restore below, which
+# every machine needs.
 setup_neovim() {
-  pip install pynvim
+  if ! have pip; then
+    echo "warning: no pip on PATH (mise's python not installed?); pynvim skipped, Neovim's Python provider stays off" >&2
+  elif ! pip install pynvim; then
+    echo "warning: pip install pynvim failed (distro Python refuses under PEP 668?); Neovim's Python provider stays off" >&2
+  fi
   restore_nvim_plugins
 }
 

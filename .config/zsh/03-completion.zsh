@@ -7,9 +7,13 @@
 # === COMPLETION INITIALIZATION ===
 autoload -Uz compinit
 
-# Only regenerate completion cache once per day for performance
-if [[ -n ${ZDOTDIR}/.zcompdump(#qN.mh+24) ]]; then
+# Only regenerate completion cache once per day for performance. A full
+# compinit leaves the dump untouched when nothing changed, so its age would
+# never reset and every shell after the first day would pay for the full
+# check; the touch restarts the 24h clock.
+if [[ -n ${ZDOTDIR:-$HOME}/.zcompdump(#qN.mh+24) ]]; then
     compinit
+    touch -- "${ZDOTDIR:-$HOME}/.zcompdump"
 else
     compinit -C
 fi

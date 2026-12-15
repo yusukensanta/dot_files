@@ -17,7 +17,7 @@ Goal: keep token consumption low by acting on measured data, not guesses.
 
 ## What may be applied without asking (low risk, reversible)
 
-- Add `"off"` to `skillOverrides` in the `settings.json` under a source's `claude_dir` (listed in the report's Sources section) for skills with zero use in the 30-day report. Never turn off user-authored or project skills.
+- Add `"off"` to `skillOverrides` in the `settings.json` under a source's `claude_dir` (listed in the report's Sources section) only for plugin skills (entries with a `:`, as `plugin:skill`) named in the 30-day report's "Installed skills with no use this period" list; entries without a `:` are user-authored. A skill missing from the "Skill use" list is not evidence on its own. Never turn off user-authored or project skills.
 - Edit the `## Token Economy` section of `~/.claude/CLAUDE.md`, then copy the whole file into every other source's `claude_dir` so all sides stay identical.
 
 Before any write: copy the file to `<file>.bak-YYYY-MM-DD`, write, then validate JSON (`~/.claude/scripts/pyrun -I -m json.tool`) and show the diff.

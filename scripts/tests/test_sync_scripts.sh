@@ -1485,6 +1485,11 @@ test_claude_work_machine_sync() {
     echo '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"\"$HOME/.claude/scripts/pyrun\" --hook PreToolUse \"$HOME/.claude/hooks/git_guard.py\""}]}],"PostToolUse":[{"matcher":"Write|Edit","hooks":[{"type":"command","command":"\"$HOME/.claude/scripts/pyrun\" --hook PostToolUse \"$HOME/.claude/hooks/lint_on_edit.py\""}]}]}}' \
         > "$home/.claude/settings.json"
     out="$(push claude-md)"
+    [[ "$out" == *"git_guard is registered in $home/.claude/settings.json without \"onFailure\": \"block\""* && "$out" != *"lint_on_edit is"* ]] \
+        || { good=false; echo "    no onFailure warning for git_guard only: $out"; }
+    echo '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"\"$HOME/.claude/scripts/pyrun\" --hook PreToolUse \"$HOME/.claude/hooks/git_guard.py\"","onFailure":"block","timeout":30}]}],"PostToolUse":[{"matcher":"Write|Edit","hooks":[{"type":"command","command":"\"$HOME/.claude/scripts/pyrun\" --hook PostToolUse \"$HOME/.claude/hooks/lint_on_edit.py\""}]}]}}' \
+        > "$home/.claude/settings.json"
+    out="$(push claude-md)"
     [[ "$out" != *"git_guard is"* && "$out" != *"lint_on_edit is"* ]] || { good=false; echo "    warned about hooks registered through pyrun: $out"; }
     (cd "$SCRIPTS_DIR" && HOME="$home" SYNC_SKIP=claude-md bash ./sync_to_host.sh --yes --dry-run >/dev/null 2>&1) \
         || { good=false; echo "    claude-md is not an accepted SYNC_SKIP name"; }
@@ -2027,7 +2032,7 @@ test_install_continuum_pinned_commit() {
 }
 
 test_install_libraries_neovim_restores_lockfile() {
-    local desc="install_libraries.sh: the neovim step installs, then restores and cleans to lazy-lock.json (never Lazy sync/update); the repo's lockfile is put back and left unchanged; no config yet -> no nvim run"
+    local desc="install_libraries.sh: the neovim step installs, then restores and cleans to lazy-lock.json (never Lazy sync/update); the repo's lockfile is put back and left unchanged; no config yet -> no nvim run; a failing pip install pynvim only warns"
     local script="$SCRIPTS_DIR/install_libraries.sh" repo_lock="$SCRIPTS_DIR/../.config/nvim/lazy-lock.json"
     local good=true box out before
     box="$(mktemp -d)"; before="$(cksum < "$repo_lock")"
@@ -2049,7 +2054,8 @@ STUB
         export HOME="$box/home" PATH="$box/bin:$PATH"
         # shellcheck source=/dev/null
         source "$script"; set +e
-        setup_neovim >/dev/null 2>&1
+        # as run_step runs it: a subshell with errexit on
+        ( set -e; setup_neovim ) >/dev/null 2>&1
         echo "exit=$?"
     )
     out="$(run_neovim_step)"
@@ -2068,6 +2074,13 @@ STUB
     out="$(run_neovim_step)"
     [[ "$out" == exit=0 && ! -e "$box/nvim.args" ]] || { good=false; echo "    no config: $out"; }
     ! grep -qE 'Lazy! (sync|update)' "$script" || { good=false; echo "    Lazy sync/update still in the script"; }
+    # pip refusing pynvim (PEP 668 on distro Python) is a warning: the
+    # plugins are still restored and the step still succeeds
+    mkdir -p "$box/home/.config/nvim"; : > "$box/home/.config/nvim/init.lua"
+    printf '#!/bin/sh\nexit 1\n' > "$box/bin/pip"
+    out="$(run_neovim_step)"
+    [[ "$out" == exit=0 ]] && grep -q 'Lazy! restore' "$box/nvim.args" 2>/dev/null \
+        || { good=false; echo "    failing pip stopped the restore: $out"; }
     rm -rf "$box"
     if $good; then ok "$desc"; else fail "$desc"; fi
 }

@@ -10,6 +10,7 @@ for WSL, native Linux and macOS. The repo is public.
 | `.config/`, `.zshrc`, `.zshenv`, `.tmux.conf`, `alacritty/` | Files as installed under `$HOME` |
 | `claude/` | The synced parts of `~/.claude`; `claude/CLAUDE.md` is the user-scope file, not this project's |
 | `claude/scripts/hagent.py` | herdr sessions and worktree cleanup (Python, standard library only) |
+| `claude/scripts/usage_report.py` | Token-usage report for the usage-tuning skill (standard library only) |
 | `claude/scripts/pyrun` | POSIX sh: runs a Python file with Python 3.14+, fail-closed for hooks |
 | `claude/hooks/git_guard.py` | Push and merge guard hook (standard library only) |
 | `claude/hooks/lint_on_edit.py` | Lint-after-edit hook: shellcheck, `zsh -n`, actionlint (standard library) |
@@ -25,9 +26,9 @@ bash scripts/tests/test_sync_scripts.sh    # install and sync scripts, plus shel
 bash scripts/tests/test_git_hooks.sh       # global gitleaks hooks, gitignore and git config (real git + gitleaks)
 bash scripts/tests/test_check_pins.sh      # scripts/check_pins.sh with stubbed gh/curl
 scripts/check_pins.sh                      # real run: outdated pins (needs jq and gh auth; exit 1 outdated, 2 lookup error)
-claude/scripts/pyrun -m unittest discover -s scripts/tests -p 'test_*.py'   # hagent, git_guard, lint_on_edit
+claude/scripts/pyrun -m unittest discover -s scripts/tests -p 'test_*.py'   # hagent, git_guard, lint_on_edit, usage_report
 uvx --python 3.14 coverage run --include=claude/scripts/hagent.py -m unittest discover -s scripts/tests -p test_hagent.py && uvx --python 3.14 coverage report --fail-under=80
-# same coverage command for claude/hooks/git_guard.py (test_git_guard.py) and claude/hooks/lint_on_edit.py (test_lint_on_edit.py)
+# same coverage command for claude/hooks/git_guard.py (test_git_guard.py), claude/hooks/lint_on_edit.py (test_lint_on_edit.py) and claude/scripts/usage_report.py (test_usage_report.py)
 OLD_PYTHON="$(uv python find 3.9)" bash scripts/tests/test_python_floor.sh   # pyrun and the 3.14 floor
 uvx ruff check .                           # target py314; hooks py39 (ruff.toml)
 bash scripts/tests/test_zsh_startup.sh     # zsh startup correctness and timing

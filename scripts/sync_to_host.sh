@@ -192,19 +192,32 @@ write_herdr_skill() {
     rm -f "$tmp"
 }
 
-# warn_unless_hook_registered SETTINGS EVENT SCRIPT EFFECT SECTION: a hook does
-# nothing until an EVENT entry in SETTINGS runs SCRIPT.
+# warn_unless_hook_registered SETTINGS EVENT SCRIPT EFFECT SECTION [block]: a
+# hook does nothing until an EVENT entry in SETTINGS runs SCRIPT; with block,
+# that entry also needs "onFailure": "block".
 warn_unless_hook_registered() {
     if jq -e --arg event "$2" --arg script "$3" \
         '[.hooks[$event][]?.hooks[]?.command // "" | contains($script)] | any' \
         "$1" >/dev/null 2>&1; then
         # registered: it should go through pyrun, or an older python3 starts it
-        jq -e --arg event "$2" --arg script "$3" \
+        if ! jq -e --arg event "$2" --arg script "$3" \
             '[.hooks[$event][]?.hooks[]?.command // "" | select(contains($script)) | contains("pyrun")] | all' \
-            "$1" >/dev/null 2>&1 && return 0
-        echo ""
-        echo "⚠️  ${3%.py} is registered in $1 without claude/scripts/pyrun; with a"
-        echo "   python3 older than 3.14 it refuses to check. See \"$5\" in the README."
+            "$1" >/dev/null 2>&1; then
+            echo ""
+            echo "⚠️  ${3%.py} is registered in $1 without claude/scripts/pyrun; with a"
+            echo "   python3 older than 3.14 it refuses to check. See \"$5\" in the README."
+            return 0
+        fi
+        # BLOCK: a guard must not fail open. Without onFailure "block", a hook
+        # that cannot start (pyrun missing), crashes or times out lets the
+        # command run.
+        if [[ "${6:-}" == block ]] && ! jq -e --arg event "$2" --arg script "$3" \
+            '[.hooks[$event][]?.hooks[]? | select((.command // "") | contains($script)) | .onFailure == "block"] | all' \
+            "$1" >/dev/null 2>&1; then
+            echo ""
+            echo "⚠️  ${3%.py} is registered in $1 without \"onFailure\": \"block\", so a"
+            echo "   hook that cannot start, crashes or times out lets the command run. See \"$5\" in the README."
+        fi
         return 0
     fi
     echo ""
@@ -263,7 +276,7 @@ sync_claude_config() {
     merge_claude_statusline "$REPO_DIR/claude/statusline.json" "$claude_dir/settings.json" \
         || FAILURES=$((FAILURES + 1))
     warn_unless_hook_registered "$claude_dir/settings.json" PreToolUse git_guard.py \
-        "pushes and merges are not guarded" "Push and merge guard"
+        "pushes and merges are not guarded" "Push and merge guard" block
     warn_unless_hook_registered "$claude_dir/settings.json" PostToolUse lint_on_edit.py \
         "edited files are not linted" "Lint on edit"
 }

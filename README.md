@@ -371,16 +371,21 @@ strings, or names a repo that is not `host/owner/repo`, every push and every mer
 asks and every repo counts as work.
 
 Register it in `~/.claude/settings.json`, only after `sync_to_host.sh` has
-installed the script (a registered but missing script blocks every shell
-command). `pyrun` runs it with Python 3.14+ (see "Python" below):
+installed the script: with `"onFailure": "block"` every shell command is
+blocked while the hook cannot run. `pyrun` runs it with Python 3.14+ (see
+"Python" below):
 
 ```json
 {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-  {"type": "command", "command": "\"$HOME/.claude/scripts/pyrun\" --hook PreToolUse \"$HOME/.claude/hooks/git_guard.py\""}]}]}}
+  {"type": "command", "command": "\"$HOME/.claude/scripts/pyrun\" --hook PreToolUse \"$HOME/.claude/hooks/git_guard.py\"",
+   "onFailure": "block", "timeout": 30}]}]}}
 ```
 
-`sync_to_host.sh` warns while the hook is not registered, or is registered
-without `pyrun`.
+Without `onFailure` (Claude Code 2.1.295 or later), Claude Code lets the command
+run when the hook fails: `pyrun` missing, a crash, or the 600-second default
+timeout. Only a missing `git_guard.py` blocks either way, as Python then exits 2.
+`sync_to_host.sh` warns while the hook is not registered, is registered without
+`pyrun`, or without `"onFailure": "block"`.
 
 It reads command text, so it catches mistakes but is not a security boundary: a
 push run by another script, piped into a shell, run over SSH or sent with
