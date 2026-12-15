@@ -31,3 +31,10 @@ fi
 export ZSH_AUTOSUGGEST_STRATEGY=(history completion)
 export ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=20
 export ZSH_AUTOSUGGEST_MANUAL_REBIND=1
+# The plugin's default, fg=8 (bright black), is a palette slot each terminal
+# theme remaps, on some to nearly the colour of typed text. 242 is a fixed
+# grey (#6c6c6c) from the 256-colour range that themes leave alone. (No
+# italic: zsh 5.9's zle highlighting has no such attribute and drops it.)
+# The plugin reads this on every redraw, so setting it after sheldon has
+# loaded the plugin is fine.
+typeset -g ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=242'
