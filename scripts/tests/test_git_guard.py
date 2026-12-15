@@ -354,6 +354,81 @@ class MergeRules(GuardCase):
         ])
 
 
+ALLOWED = frozenset({"github.com/acme/app"})
+
+
+class MergeAllowedRepos(GuardCase):
+    """`gh pr merge` on a repo listed in merge_allowed_repos goes through."""
+
+    def decide(self, command, cwd=None, merge_allowed=ALLOWED):
+        return super().decide(command, cwd=cwd, merge_allowed=merge_allowed)
+
+    def test_merge_in_an_allowed_repo_has_no_opinion(self):
+        self.assert_all(None, [
+            "gh pr merge 5 --squash --admin --delete-branch",
+            "gh pr merge feat/x --squash", "gh pr merge --auto -s",
+            "gh pr merge 5 --squash --subject 'feat: x' --body \"$BODY\"",
+            "gh pr merge 5 -t title -b body -A me@example.invalid --match-head-commit abc",
+            "gh pr merge -R acme/app 5", "gh pr merge --repo=github.com/acme/app 5",
+            "gh -R https://github.com/acme/app.git pr merge 5", "gh pr merge -Racme/app 5",
+            "gh pr merge https://github.com/acme/app/pull/5 --squash",
+            "gh pr merge -R acme/app https://github.com/acme/app/pull/5",
+            "gh pr merge -R=acme/app 5", "gh pr merge -dRacme/app 5", "gh pr merge -sd 5",
+            "gh pr merge --repo acme/app -- 5", "gh pr merge -tR -bR 5",
+            "gh pr checks 5 --required && gh pr merge 5 --squash --admin",
+            f"cd {self.repo} && gh pr merge 5",
+        ])
+
+    def test_remote_url_forms_match(self):
+        for url in ("git@github.com:acme/app.git", "ssh://git@github.com/acme/app",
+                    "https://github.com/Acme/App/"):
+            self.set_url(url)
+            self.assert_all(None, ["gh pr merge 5"])
+
+    def test_other_targets_still_ask(self):
+        self.assert_all("ask", [
+            "gh pr merge -R acme/other 5", "gh pr merge --repo github.com/acme/app2 5",
+            "gh pr merge -R gitlab.com/acme/app 5", "gh pr merge -R \"$REPO\" 5",
+            "gh pr merge -R acme/app -R acme/other 5", "gh pr merge -R acme 5",
+            "gh pr merge https://github.com/acme/other/pull/5",
+            "gh pr merge -R acme/app https://github.com/acme/other/pull/5",
+            "gh pr merge \"$PR\"", "gh pr merge 5 6",
+            "gh pr merge -dR acme/other 5", "gh pr merge -dR acme/other",
+            "gh pr merge -sdR=acme/other", "gh pr merge -- https://github.com/acme/other/pull/5",
+            "gh pr merge https://example.invalid/x", "echo 5 | xargs gh pr merge",
+            "GH_REPO=acme/other gh pr merge 5", "export GH_REPO=acme/other; gh pr merge 5",
+            "GH_HOST=ghe.example gh pr merge 5",
+            "cd /tmp && gh pr merge 5", "cd \"$DIR\" && gh pr merge 5",
+        ])
+
+    def test_only_pr_merge_is_exempt(self):
+        self.assert_all("ask", [
+            "gh api -X PUT repos/acme/app/pulls/5/merge", "gh workflow run deploy.yml",
+            "gh release create v1",
+        ])
+        self.assert_all("deny", ["git push origin main"])
+
+    def test_every_remote_must_be_allowed(self):
+        self.git("remote", "add", "fork", "https://github.com/someone/app.git")
+        self.assert_all("ask", ["gh pr merge 5"])
+        self.assert_all(None, ["gh pr merge -R acme/app 5"])
+
+    def test_no_repo_to_read_asks(self):
+        self.set_url("/tmp/bare.git")
+        self.assert_all("ask", ["gh pr merge 5"])
+        self.git("remote", "remove", "origin")
+        self.assert_all("ask", ["gh pr merge 5"])
+        self.assert_all("ask", ["gh pr merge 5"], cwd=self.tmp)
+
+    def test_gh_env_in_the_hook_environment_asks(self):
+        for name in ("GH_REPO", "GH_HOST"):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {name: "x"}):
+                self.assertEqual(self.decide("gh pr merge 5"), "ask")
+
+    def test_unlisted_repo_asks(self):
+        self.assertEqual(self.decide("gh pr merge 5", merge_allowed=frozenset()), "ask")
+
+
 class DeployRules(GuardCase):
     def test_github_deploys_releases_and_protection_changes_ask(self):
         commands = [
@@ -538,7 +613,12 @@ class Settings(unittest.TestCase):
                         '{"protected_branches": "develop"}',
                         '{"protected_branch": ["develop"]}',
                         '{"protected_branches": ["develop", null]}',
-                        '{"personal_accounts": ["github.com/me", 3]}'):
+                        '{"personal_accounts": ["github.com/me", 3]}',
+                        '{"merge_allowed_repos": "github.com/acme/app"}',
+                        '{"merge_allowed_repos": ["acme/app"]}',
+                        '{"merge_allowed_repos": ["github.com/acme"]}',
+                        '{"merge_allowed_repos": ["github.com//app"]}',
+                        '{"merge_allowed_repos": ["github.com/acme/app/x"]}'):
                 path.write_text(bad)
                 self.assertEqual(git_guard.load_config(path),
                                  git_guard.Config(unreadable=True), bad)
@@ -548,6 +628,9 @@ class Settings(unittest.TestCase):
                                         "protected_branches": ["develop"]}))
             self.assertEqual(git_guard.load_config(path),
                              git_guard.Config(MINE, ("develop",)))
+            path.write_text(json.dumps({"merge_allowed_repos": ["GitHub.com/Acme/App.git/"]}))
+            self.assertEqual(git_guard.load_config(path),
+                             git_guard.Config(merge_allowed=ALLOWED))
 
 
 if __name__ == "__main__":

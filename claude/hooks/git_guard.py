@@ -35,6 +35,8 @@ URL_OWNER = (
     re.compile(r"^(?:https?|ssh|git)://(?:[^@/]+@)?([^/:]+)(?::\d+)?/([^/]+)/"),
     re.compile(r"^(?:[\w.-]+@)?([\w.-]+):(?!//)([^/]+)/"),
 )
+URL_REPO = tuple(re.compile(p.pattern + r"([^/]+?)(?:\.git)?/?$") for p in URL_OWNER)
+PR_URL = re.compile(r"^https?://([^/]+)/([^/]+)/([^/]+)/pull/\d+(?:[/?#].*)?$")
 
 
 class Verdict(NamedTuple):
@@ -279,11 +281,28 @@ def url_owner(url: str) -> str | None:
     return None
 
 
+def url_repo(url: str) -> str | None:
+    """The "host/owner/repo" a remote URL points at."""
+    for pattern in URL_REPO:
+        match = pattern.match(url)
+        if match:
+            return "/".join(match.groups()).lower()
+    return None
+
+
+def repo_name(name: str) -> str | None:
+    """`name` ("host/owner/repo", lowercase, no .git) if it has that shape."""
+    name = re.sub(r"\.git$", "", name.lower().rstrip("/"))
+    parts = name.split("/")
+    return name if len(parts) == 3 and all(parts) else None
+
+
 class Config(NamedTuple):
     """Per-machine settings. With no accounts known, every repo is work."""
 
     accounts: frozenset[str] = frozenset()  # "host/account" of personal repos
     protected: tuple[str, ...] = ()  # branch patterns guarded like the default
+    merge_allowed: frozenset[str] = frozenset()  # "host/owner/repo" where `gh pr merge` may run
     unreadable: bool = False
 
 
@@ -295,17 +314,23 @@ def load_config(path: Path) -> Config:
     except (OSError, ValueError):
         return Config(unreadable=True)
     # A misspelled key or a stray value would silently drop what it meant to guard.
-    if not isinstance(data, dict) or set(data) - {"personal_accounts", "protected_branches"}:
+    if not isinstance(data, dict) or set(data) - {
+        "personal_accounts", "protected_branches", "merge_allowed_repos"
+    }:
         return Config(unreadable=True)
     accounts = data.get("personal_accounts", [])
     protected = data.get("protected_branches", [])
+    merge_allowed = data.get("merge_allowed_repos", [])
     if not all(
         isinstance(names, list) and all(isinstance(n, str) for n in names)
-        for names in (accounts, protected)
+        for names in (accounts, protected, merge_allowed)
     ):
         return Config(unreadable=True)
+    repos = [repo_name(r) for r in merge_allowed]
+    if None in repos:
+        return Config(unreadable=True)
     return Config(
-        frozenset(a.lower().rstrip("/") for a in accounts), tuple(protected)
+        frozenset(a.lower().rstrip("/") for a in accounts), tuple(protected), frozenset(repos)
     )
 
 
@@ -530,6 +555,76 @@ def subcommand(args: list[Word]) -> list[str]:
     return positional
 
 
+MERGES_PR = ask("merges a pull request")
+# `gh pr merge` options that take a value (the rest are switches), and the repo flag.
+PR_MERGE_LONG_VALUES = {"author-email", "body", "body-file", "match-head-commit", "subject", "repo"}
+PR_MERGE_SHORT_VALUES = {"A", "b", "F", "t", "R"}
+
+
+def gh_repo_flag(value: Word) -> str | None:
+    """The "host/owner/repo" named by gh's `--repo` value."""
+    if value.dynamic:
+        return None
+    if "://" in value or "@" in value:
+        return url_repo(value)
+    if value.count("/") == 1:
+        value = Word("github.com/" + value)
+    return repo_name(value)
+
+
+def suffix(arg: Word, start: int) -> Word:
+    """`arg[start:]`, still marked dynamic if `arg` was."""
+    value = Word(arg[start:])
+    value.dynamic = arg.dynamic
+    return value
+
+
+def gh_pr_merge_target(args: list[Word]) -> tuple[bool, str | None]:
+    """Read `gh ... pr merge` args as (readable, the one repo they name, if any).
+
+    The repo comes from `--repo` or a pull request URL; none means the
+    current directory's. Unreadable: a repo flag twice, a value that is not
+    known, or more than one pull request.
+    """
+    repos: list[str | None] = []
+    selectors: list[Word] = []
+    rest = iter(args)
+    for arg in rest:
+        if arg == "--":
+            selectors += rest
+        elif arg.startswith("--"):
+            name, equals, _ = arg[2:].partition("=")
+            if name in PR_MERGE_LONG_VALUES:
+                value = suffix(arg, 3 + len(name)) if equals else next(rest, Word(""))
+                if name == "repo":
+                    repos.append(gh_repo_flag(value))
+        elif arg.startswith("-") and len(arg) > 1:
+            # A cluster of switches; a letter that takes a value ends it (`-dRo/r`, `-dR o/r`).
+            for at, letter in enumerate(arg[1:], start=1):
+                if letter in PR_MERGE_SHORT_VALUES:
+                    tail = suffix(arg, at + 1 + (arg[at + 1:at + 2] == "="))
+                    value = tail if tail else next(rest, Word(""))
+                    if letter == "R":
+                        repos.append(gh_repo_flag(value))
+                    break
+        else:
+            selectors.append(arg)
+    selectors = selectors[2:]  # the "pr" and "merge" words
+    if len(repos) > 1 or None in repos or len(selectors) > 1:
+        return False, None
+    if selectors:
+        if selectors[0].dynamic:
+            return False, None
+        match = PR_URL.match(selectors[0])
+        if match:
+            repos.append("/".join(match.groups()).lower())
+        elif "://" in selectors[0]:
+            return False, None
+    if len(set(repos)) > 1:
+        return False, None
+    return True, repos[0] if repos else None
+
+
 def judge_gh(args: list[Word]) -> Verdict | None:
     words = subcommand(args)
     if words[:1] == ["api"]:
@@ -537,7 +632,7 @@ def judge_gh(args: list[Word]) -> Verdict | None:
     if "--help" in args:
         return None
     if words[:2] == ["pr", "merge"]:
-        return ask("merges a pull request")
+        return MERGES_PR
     if words[:2] == ["repo", "sync"] and len(words) == 3:
         return ask("updates a branch of a remote repository")
     if words[:2] == ["workflow", "run"]:
@@ -775,8 +870,29 @@ class Shell:
             if "checkout" in args and ("pr" in args or "mr" in args):
                 self.switched[0] = True
             verdict = JUDGES[name](args)
+            if verdict == MERGES_PR and name == "gh" and self.merge_allowed(args):
+                return []
             return [verdict] if verdict else []
         return []
+
+    def merge_allowed(self, args: list[Word]) -> bool:
+        """Whether this `gh pr merge` acts only on a repo in merge_allowed_repos."""
+        allowed = self.config.merge_allowed
+        if not allowed:
+            return False
+        readable, named = gh_pr_merge_target(args)
+        if not readable:
+            return False
+        if named:
+            return named in allowed
+        if self.cwd is None:
+            return False
+        # gh picks one of the remotes; allow only when every one of them is listed.
+        repo = Repo(self.cwd, [])
+        remotes = (repo.query("remote") or "").split()
+        urls = [url for remote in remotes
+                for url in (repo.query("remote", "get-url", "--all", remote) or "").splitlines()]
+        return bool(urls) and all(url_repo(url) in allowed for url in urls)
 
     def judge_git(self, args: list[Word], directory: str | None) -> list[Verdict]:
         options: list[str] = []
@@ -827,6 +943,9 @@ DEFAULT_CONFIG = Config()
 
 def evaluate(command: str, cwd: str, config: Config = DEFAULT_CONFIG) -> Verdict | None:
     """The strictest verdict on any part of `command`, or None for no opinion."""
+    # gh reads GH_REPO and GH_HOST over the remotes; an export of either is not tracked.
+    if re.search(r"\bGH_(REPO|HOST)\b", command) or {"GH_REPO", "GH_HOST"} & set(os.environ):
+        config = config._replace(merge_allowed=frozenset())
     try:
         found = Shell(cwd, config).run(parse(command))
     except ParseError:
