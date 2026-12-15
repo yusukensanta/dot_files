@@ -6,6 +6,13 @@ return {
   {
     "saghen/blink.cmp",
     dependencies = { "rafamadriz/friendly-snippets" },
+    -- version = "*" makes blink download its prebuilt Rust fuzzy matcher
+    -- (a native library) from the tagged GitHub release, checked only against
+    -- a sha256 published in that same release: accepted risk, as it guards
+    -- against a broken download, not a compromised release. To build it
+    -- from source instead (needs a Rust toolchain), add
+    --   build = "cargo build --release",
+    -- and set fuzzy = { prebuilt_binaries = { download = false } } in opts.
     version = "*",
     opts = {
       keymap = {

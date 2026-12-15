@@ -1036,35 +1036,33 @@ function M._query_ai(prompt, callback)
     temperature = config.temperature,
   })
 
-  -- Use curl (simplified - should use vim.loop for async)
-  local curl_cmd = string.format(
-    'curl -s -X POST %s -H "Content-Type: application/json" -H "Authorization: Bearer %s" -d %s',
-    url,
-    config.api_key,
-    vim.fn.shellescape(data)
-  )
-
-  vim.fn.jobstart(curl_cmd, {
-    stdout_buffered = true,
-    on_stdout = function(_, output)
-      if output then
-        local response_text = table.concat(output, "\n")
-        local ok, response = pcall(vim.json.decode, response_text)
-
-        if ok and response.choices and response.choices[1] then
-          local message = response.choices[1].message.content
-          callback(message)
-        else
-          vim.notify("Failed to parse AI response", vim.log.levels.ERROR)
-        end
-      end
-    end,
-    on_stderr = function(_, err)
-      if err and #err > 0 then
-        vim.notify("AI API error: " .. table.concat(err, "\n"), vim.log.levels.ERROR)
-      end
-    end,
-  })
+  -- vim.system with an argument list: no shell ever parses the prompt or
+  -- the key. The key reaches curl through its environment (readable only
+  -- by this user), not argv (which any local user can read with `ps`), and
+  -- curl 8.3+ expands it into the header itself. The body goes on stdin.
+  vim.system({
+    "curl", "-sS", "--fail-with-body", "-X", "POST", url,
+    "-H", "Content-Type: application/json",
+    "--variable", "%AI_API_KEY",
+    "--expand-header", "Authorization: Bearer {{AI_API_KEY}}",
+    "--data-binary", "@-",
+  }, {
+    stdin = data,
+    text = true,
+    env = { AI_API_KEY = config.api_key },
+  }, vim.schedule_wrap(function(res)
+    if res.code ~= 0 then
+      local err = res.stderr ~= "" and res.stderr or res.stdout
+      vim.notify("AI API error: " .. err, vim.log.levels.ERROR)
+      return
+    end
+    local ok, response = pcall(vim.json.decode, res.stdout)
+    if ok and response.choices and response.choices[1] then
+      callback(response.choices[1].message.content)
+    else
+      vim.notify("Failed to parse AI response", vim.log.levels.ERROR)
+    end
+  end))
 end
 
 --- Private: Show response in floating window

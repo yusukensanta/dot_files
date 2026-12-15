@@ -1,4 +1,4 @@
--- Rust: rustaceanvim (rust-analyzer with clippy on save), rustfmt, codelldb,
+-- Rust: rustaceanvim (rust-analyzer with clippy on save, trusted roots only), rustfmt, codelldb,
 -- cargo test via neotest. Buffer options: after/ftplugin/rust.lua.
 --
 -- rust-analyzer comes from the project's own toolchain (rustup component),
@@ -8,18 +8,138 @@
 -- `idiomatic_version_file_enable_tools` setting in scripts/install_libraries.sh.
 -- It is not in lsp.lua's server list either, so only rustaceanvim starts it.
 --
--- Missing guard, inherent to rust-analyzer itself (not specific to this
--- config): build scripts and proc-macros are enabled by default, so opening
--- or saving any .rs file compiles and runs that crate's build.rs and
--- proc-macros automatically — i.e. arbitrary code execution from project
--- content, with no trust prompt. check.command = "clippy" (below) likewise
--- runs on every save. Left enabled because disabling either breaks normal
--- Rust editing (macro-heavy code needs proc-macro expansion to resolve
--- correctly) — worth knowing before opening an unfamiliar Rust repo.
+-- Trusted roots: rust-analyzer runs project code (cargo metadata with the
+-- project's .cargo/config.toml and rust-toolchain.toml, build scripts,
+-- proc macros, clippy on save, and the project's rust-analyzer.toml can
+-- override most of that), and rustaceanvim's DAP autoload runs
+-- `cargo build`. So rust-analyzer starts on its own only for a project under
+-- one of the path prefixes in vim.g.rust_trusted_roots (default: none), set
+-- per machine in the untracked lua/local/init.lua, e.g.
+--   vim.g.rust_trusted_roots = { "~/work", "~/src/github.com/me" }
+-- The project is judged by the topmost directory above the file that has a
+-- Cargo.toml (cargo looks upward for a workspace, so this covers any root it
+-- could pick), or the file's own directory when there is none. Elsewhere
+-- there is no rust-analyzer (rustfmt, treesitter still work) and one notice
+-- per project says how to trust it; after trusting, reopen the file or run
+-- :RustAnalyzer start. A manual :RustAnalyzer start in an untrusted project
+-- starts it fully: that is an explicit choice.
+-- DAP autoload is off globally and run from on_attach and
+-- tools.on_initialized for trusted roots only, so a manually started
+-- client in an untrusted project builds nothing. rustfmt in an untrusted
+-- project runs with the user's default toolchain, not the project's
+-- rust-toolchain.toml.
 --
 -- Debugging: rustaceanvim finds Mason's codelldb on its own, so no adapter
 -- is configured here.
 local warned_missing_ra = false
+
+-- Projects already told they are untrusted: the notice shows once each.
+local untrusted_notified = {}
+
+--- An absolute path, ~ expanded, symlinks resolved, without a trailing
+--- slash ("/" becomes ""); nil for anything else (an empty or relative
+--- entry must not turn into a prefix of every path).
+---@param path any
+---@return string?
+local function real(path)
+  if type(path) ~= "string" then
+    return nil
+  end
+  path = vim.fs.normalize(vim.fn.expand(path))
+  if path:sub(1, 1) ~= "/" then
+    return nil
+  end
+  local resolved = (vim.uv.fs_realpath(path) or path):gsub("/+$", "")
+  return resolved
+end
+
+---@param root string|nil
+---@return boolean
+local function is_trusted(root)
+  root = real(root)
+  if not root then
+    return false
+  end
+  for _, prefix in ipairs(vim.g.rust_trusted_roots or {}) do
+    local p = real(prefix)
+    -- p == "" only for a literal "/": everything is under it.
+    if p and (root == p or root:sub(1, #p + 1) == p .. "/") then
+      return true
+    end
+  end
+  return false
+end
+
+--- The project a file belongs to, found without running anything: the
+--- topmost ancestor directory with a Cargo.toml, else the file's directory.
+---@param path string
+---@return string
+local function project_of(path)
+  local dir = vim.fs.dirname(path)
+  local found = vim.fs.find("Cargo.toml", { path = dir, upward = true, limit = math.huge })
+  return #found > 0 and vim.fs.dirname(found[#found]) or dir
+end
+
+--- What rustaceanvim's dap.autoload_configurations does (build every
+--- debuggable, build.rs included), for a buffer in a trusted project only.
+---@param bufnr integer?
+local function load_dap_configs(bufnr)
+  if bufnr and is_trusted(project_of(vim.api.nvim_buf_get_name(bufnr))) then
+    pcall(require("rustaceanvim.commands.debuggables").add_dap_debuggables)
+  end
+end
+
+-- rustfmt in an untrusted project: the rustup proxy would pick the
+-- toolchain from the project's rust-toolchain.toml, which may name a
+-- `path` toolchain (any binary). RUSTUP_TOOLCHAIN set to the user's
+-- default toolchain wins over that file. Resolved once; false when rustup
+-- has none, and rustfmt is then skipped there.
+local default_toolchain_cache
+local function default_toolchain()
+  if default_toolchain_cache == nil then
+    default_toolchain_cache = false
+    if vim.fn.executable("rustup") == 1 then
+      local ok, res = pcall(function()
+        return vim.system({ "rustup", "default" }, { text = true, cwd = "/" }):wait()
+      end)
+      local name = ok and res.code == 0 and res.stdout:match("^(%S+)") or nil
+      if name and not name:find("/", 1, true) then
+        default_toolchain_cache = name
+      end
+    end
+  end
+  return default_toolchain_cache or nil
+end
+
+local rustfmt_skip_notified = false
+
+--- rustaceanvim's server.auto_attach: start rust-analyzer only for a real
+--- file in a trusted project.
+---@param bufnr integer
+---@return boolean
+local function auto_attach(bufnr)
+  local path = vim.api.nvim_buf_get_name(bufnr)
+  if vim.bo[bufnr].buftype ~= "" or path == "" or path:match("^%a[%w+.-]*://") then
+    return false
+  end
+  local project = project_of(path)
+  if is_trusted(project) then
+    return true
+  end
+  if not untrusted_notified[project] then
+    untrusted_notified[project] = true
+    local msg = table.concat({
+      "rust-analyzer not started: " .. project .. " is not a trusted Rust project.",
+      "To trust it, add it (or a parent) to vim.g.rust_trusted_roots in "
+        .. vim.fn.stdpath("config")
+        .. "/lua/local/init.lua, then reopen the file or run :RustAnalyzer start",
+    }, "\n")
+    vim.schedule(function()
+      vim.notify(msg, vim.log.levels.WARN)
+    end)
+  end
+  return false
+end
 
 return {
   {
@@ -32,7 +152,20 @@ return {
       vim.g.rustaceanvim = {
         tools = {
           -- Inlay hints are configured via rust-analyzer settings below
+
+          -- Once rust-analyzer has loaded the project, the debuggables are
+          -- complete: rustaceanvim's autoload runs a second time here, so
+          -- this does too (on_attach alone retries only once, after 2 s).
+          on_initialized = function(_, client_id)
+            local client = vim.lsp.get_client_by_id(client_id)
+            load_dap_configs(client and next(client.attached_buffers) or nil)
+          end,
         },
+
+        -- Builds every debuggable on attach and on initialized; on_attach
+        -- and tools.on_initialized do that for trusted roots only (see
+        -- "Trusted roots" at the top).
+        dap = { autoload_configurations = false },
 
         server = {
           -- Same command rustaceanvim would run, plus an actionable message
@@ -56,6 +189,9 @@ return {
           end,
 
           on_attach = function(client, bufnr)
+            -- DAP autoload, trusted projects only (see load_dap_configs).
+            load_dap_configs(bufnr)
+
             -- Common LSP keymaps come from the shared LspAttach handler
             -- (helpers/lsp.lua); code actions stay on its <leader>ca / gra.
             local map = require("helpers.keys").buffer_map
@@ -88,6 +224,9 @@ return {
               vim.cmd.RustLsp("joinLines")
             end, "Join lines", bufnr)
           end,
+
+          -- Only in trusted projects; see "Trusted roots" at the top.
+          auto_attach = auto_attach,
 
           default_settings = {
             ["rust-analyzer"] = {
@@ -171,8 +310,34 @@ return {
     "stevearc/conform.nvim",
     -- The toolchain's rustfmt (rustup proxy), with the edition read from
     -- Cargo.toml (workspace-inherited editions included) — the same
-    -- result as `cargo fmt`.
-    opts = { formatters_by_ft = { rust = { "rustfmt" } } },
+    -- result as `cargo fmt`. In an untrusted project, the user's default
+    -- toolchain instead of the project's (see default_toolchain).
+    opts = {
+      formatters_by_ft = { rust = { "rustfmt" } },
+      formatters = {
+        rustfmt = {
+          condition = function(_, ctx)
+            if is_trusted(project_of(ctx.filename)) or default_toolchain() then
+              return true
+            end
+            if not rustfmt_skip_notified then
+              rustfmt_skip_notified = true
+              vim.notify(
+                "rustfmt skipped: untrusted Rust project and no rustup default toolchain to run it with",
+                vim.log.levels.WARN
+              )
+            end
+            return false
+          end,
+          env = function(_, ctx)
+            if is_trusted(project_of(ctx.filename)) then
+              return {}
+            end
+            return { RUSTUP_TOOLCHAIN = default_toolchain() }
+          end,
+        },
+      },
+    },
   },
   {
     "nvim-treesitter/nvim-treesitter",

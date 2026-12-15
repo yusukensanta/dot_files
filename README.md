@@ -170,7 +170,7 @@ in an untracked local file that the sync scripts never touch.
 |------|------------------|-------------------------|
 | zsh | `.config/zsh/*.zsh` | `.config/zsh/local.d/*.zsh` |
 | abbreviations | `DOTFILES_ABBRS` in `30-abbreviations.zsh` | `DOTFILES_ABBRS[...]=` in a `local.d` file |
-| Neovim | `.config/nvim` | `lua/local/init.lua`, `lua/local/plugins/*.lua` |
+| Neovim | `.config/nvim` | `lua/local/init.lua` (e.g. `vim.g.rust_trusted_roots`, where rust-analyzer may start), `lua/local/plugins/*.lua` |
 | tmux | `.tmux.conf` | `~/.tmux.conf.local` |
 | tool install | `scripts/install_*.sh` | `~/.config/dot_files/install.local.sh` |
 | what gets synced | `scripts/sync_*.sh` | `SYNC_SKIP` in the same file |
