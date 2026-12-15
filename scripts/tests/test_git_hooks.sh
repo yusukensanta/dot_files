@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Tests for the global git hooks (.config/git/hooks) and the global
-# gitignore (.config/git/ignore), run with real git and gitleaks in
+# Tests for the global git hooks (.config/git/hooks), the global gitignore
+# (.config/git/ignore) and the shared git config's object checks
+# (.config/git/config), run with real git and gitleaks in
 # throwaway repos under a throwaway $HOME. Secrets are generated at run time,
 # so this file holds none for gitleaks to find.
 #
@@ -52,7 +53,7 @@ fake_token() {
 setup() {
     # Stop here rather than run the setup with an empty W, in / or the caller's repo.
     W="$(mktemp -d "${TMPDIR:-/tmp}/git_hooks.XXXXXX")" && [[ -d "$W" ]] || { echo "mktemp failed" >&2; exit 1; }
-    mkdir -p "$W/home/.config/git" "$W/bin" "$W/nobin"
+    mkdir -p "$W/home/.config/git" "$W/bin" "$W/nobin" "$W/tmp"
     cp -R "$GIT_SRC/config" "$GIT_SRC/ignore" "$GIT_SRC/hooks" "$W/home/.config/git/"
     ln -s "$REAL_GIT" "$W/bin/git"
     ln -s "$REAL_GIT" "$W/nobin/git"
@@ -80,7 +81,7 @@ g() {
     [[ "${P:-}" == without ]] && path="$PATH_WITHOUT"
     env -u XDG_CONFIG_HOME -u GIT_CONFIG_GLOBAL -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
         -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT \
-        HOME="$W/home" PATH="$path" GIT_CONFIG_NOSYSTEM=1 GIT_PAGER=cat GIT_EDITOR=true \
+        HOME="$W/home" PATH="$path" TMPDIR="$W/tmp" GIT_CONFIG_NOSYSTEM=1 GIT_PAGER=cat GIT_EDITOR=true \
         GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com \
         git "$@"
 }
@@ -93,6 +94,14 @@ repo_hook() {
 }
 
 head_of() { g -C "$1" rev-parse "${2:-HEAD}"; }
+
+# git_at_least MAJOR MINOR: true when the git under test is that new.
+git_at_least() {
+    local v major minor
+    v="$("$REAL_GIT" --version | sed -n 's/^git version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')"
+    read -r major minor <<< "$v"
+    [[ -n "$major" ]] && { (( major > $1 )) || (( major == $1 && minor >= $2 )); }
+}
 
 test_pre_commit_clean_runs_repo_hook() {
     local desc="pre-commit: a clean commit is scanned with --pre-commit --staged, goes through, and the repo's own pre-commit runs after"
@@ -231,7 +240,7 @@ test_pre_push_blocks_unscannable_range() {
     out="$(printf 'refs/heads/main %s refs/heads/main %s\n' "$head" "1111111111111111111111111111111111111111" \
         | (cd "$W/repo" && HOME="$W/home" PATH="$PATH_WITH" "$W/home/.config/git/hooks/pre-push" "x y" "/x y" 2>&1))" \
         || { good=false; echo "    clean history blocked: $out"; }
-    grep -qxF -- "git --log-opts=$head --redact --no-banner --verbose" "$W/gitleaks.log" || { good=false; echo "    args: $(cat "$W/gitleaks.log")"; }
+    grep -qF -- "git --log-opts=$head --redact --no-banner --verbose " "$W/gitleaks.log" || { good=false; echo "    args: $(cat "$W/gitleaks.log")"; }
     teardown
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
@@ -293,6 +302,169 @@ test_global_ignore_patterns() {
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
+# repo_gitleaks_files TOKEN_FILE: commits (unscanned) a .gitleaks.toml that
+# allowlists TOKEN_FILE and a .gitleaksignore that lists every finding in
+# it, the two ways a repository could switch its own scan off.
+repo_gitleaks_files() {
+    printf '[extend]\nuseDefault = true\n[allowlist]\npaths = ["%s"]\n' "$1" > "$W/repo/.gitleaks.toml"
+    printf '%s:github-pat:1\n' "$1" > "$W/repo/.gitleaksignore"
+    g -C "$W/repo" add .gitleaks.toml .gitleaksignore
+    g -C "$W/repo" commit -q --no-verify -m "gitleaks config"
+}
+
+test_repo_gitleaks_config_ignored() {
+    local desc="a repo's own .gitleaks.toml/.gitleaksignore are not used by default (one notice line, commit and push still blocked, no temp dir left)"
+    need_gitleaks "$desc" || return
+    setup; local good=true out token
+    repo_gitleaks_files app.cfg
+    token="$(fake_token)"
+    printf 'token = "%s"\n' "$token" > "$W/repo/app.cfg"; g -C "$W/repo" add app.cfg
+    if out="$(g -C "$W/repo" commit -q -m leak 2>&1)"; then good=false; echo "    commit went through"; fi
+    [[ "$out" == *"pre-commit blocked"* ]] || { good=false; echo "    commit output: $out"; }
+    [[ "$(grep -c 'dotfiles.gitleaksRepoConfig true' <<< "$out")" == 1 && "$out" == *".gitleaks.toml .gitleaksignore not used"* ]] \
+        || { good=false; echo "    notice missing or repeated: $out"; }
+    g -C "$W/repo" commit -q --no-verify -m leak
+    g -C "$W/repo" push -q origin main:refs/heads/a 2>/dev/null >/dev/null || true
+    g -C "$W/repo" push -q origin main:refs/heads/b 2>/dev/null >/dev/null || true
+    if out="$(g -C "$W/repo" push -q origin main 2>&1)"; then good=false; echo "    push went through"; fi
+    [[ "$out" == *"pre-push blocked"* && "$out" == *"not used"* ]] || { good=false; echo "    push output: $out"; }
+    [[ -z "$(ls -A "$W/tmp")" ]] || { good=false; echo "    left in TMPDIR: $(ls -A "$W/tmp")"; }
+    teardown
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_repo_gitleaks_config_opt_in() {
+    local desc="git config dotfiles.gitleaksRepoConfig true lets the repo's own gitleaks files apply again (no notice)"
+    need_gitleaks "$desc" || return
+    setup; local good=true out
+    repo_gitleaks_files app.cfg
+    g -C "$W/repo" config dotfiles.gitleaksRepoConfig true
+    printf 'token = "%s"\n' "$(fake_token)" > "$W/repo/app.cfg"; g -C "$W/repo" add app.cfg
+    out="$(g -C "$W/repo" commit -q -m allowed 2>&1)" || { good=false; echo "    commit blocked: $out"; }
+    [[ "$out" != *"not used"* ]] || { good=false; echo "    notice printed: $out"; }
+    out="$(g -C "$W/repo" push -q origin main 2>&1)" || { good=false; echo "    push blocked: $out"; }
+    teardown
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_gitattributes_cannot_hide_secret() {
+    local desc="a .gitattributes that marks the file binary does not hide a secret from the scan (git 2.42+), while gitleaks:allow still works"
+    need_gitleaks "$desc" || return
+    git_at_least 2 42 || { ok "$desc (skipped: git older than 2.42 has no GIT_ATTR_SOURCE)"; return; }
+    setup; local good=true out token
+    token="$(fake_token)"
+    printf '*.cfg binary\n' > "$W/repo/.gitattributes"
+    g -C "$W/repo" add .gitattributes; g -C "$W/repo" commit -q --no-verify -m attrs
+    printf 'token = "%s"\n' "$token" > "$W/repo/app.cfg"; g -C "$W/repo" add app.cfg
+    if out="$(g -C "$W/repo" commit -q -m leak 2>&1)"; then good=false; echo "    commit went through"; fi
+    printf 'token = "%s" # gitleaks:allow\n' "$token" > "$W/repo/app.cfg"; g -C "$W/repo" add app.cfg
+    out="$(g -C "$W/repo" commit -q -m allowed 2>&1)" || { good=false; echo "    gitleaks:allow line blocked: $out"; }
+    teardown
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_pre_commit_temporary_index() {
+    local desc="pre-commit scans what git commit -a and git commit PATH commit (a temporary index), from a subdirectory too"
+    need_gitleaks "$desc" || return
+    setup; local good=true before
+    mkdir -p "$W/repo/sub"
+    echo "x" > "$W/repo/sub/app.cfg"; g -C "$W/repo" add sub/app.cfg; g -C "$W/repo" commit -q --no-verify -m add
+    before="$(head_of "$W/repo")"
+    printf 'token = "%s"\n' "$(fake_token)" > "$W/repo/sub/app.cfg"
+    g -C "$W/repo" commit -q -a -m leak >/dev/null 2>&1 && { good=false; echo "    commit -a went through"; }
+    (cd "$W/repo/sub" && g commit -q -m leak app.cfg >/dev/null 2>&1) && { good=false; echo "    commit PATH went through"; }
+    [[ "$(head_of "$W/repo")" == "$before" ]] || good=false
+    echo "clean" > "$W/repo/sub/app.cfg"
+    g -C "$W/repo" commit -q -a -m clean >/dev/null 2>&1 || { good=false; echo "    clean commit -a blocked"; }
+    teardown
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+# remote_hook NAME EXIT: like repo_hook, in the bare remote.
+remote_hook() {
+    printf '#!/bin/sh\n{ echo "args: $*"; cat; } > "%s/%s.ran"\nexit %s\n' "$W" "$1" "$2" > "$W/remote.git/hooks/$1"
+    chmod +x "$W/remote.git/hooks/$1"
+}
+
+test_server_side_hooks_pass_through() {
+    local desc="server-side hooks: a bare repo's own pre-receive and update still run (with git's input) and can reject a push"
+    need_gitleaks "$desc" || return
+    setup; local good=true out old new
+    old="$(head_of "$W/repo")"
+    echo "x" >> "$W/repo/README"; g -C "$W/repo" add README; g -C "$W/repo" commit -q --no-verify -m x
+    new="$(head_of "$W/repo")"
+    remote_hook pre-receive 1
+    if out="$(g -C "$W/repo" push -q origin main 2>&1)"; then good=false; echo "    pre-receive did not reject"; fi
+    [[ "$(head_of "$W/remote.git" main)" == "$old" ]] || { good=false; echo "    remote moved"; }
+    grep -qxF "$old $new refs/heads/main" "$W/pre-receive.ran" 2>/dev/null || { good=false; echo "    pre-receive saw: $(cat "$W/pre-receive.ran" 2>/dev/null)"; }
+    rm -f "$W/remote.git/hooks/pre-receive"
+    remote_hook update 1
+    g -C "$W/repo" push -q origin main >/dev/null 2>&1 && { good=false; echo "    update did not reject"; }
+    grep -qxF "args: refs/heads/main $old $new" "$W/update.ran" 2>/dev/null || { good=false; echo "    update saw: $(cat "$W/update.ran" 2>/dev/null)"; }
+    remote_hook update 0
+    remote_hook post-receive 0
+    g -C "$W/repo" push -q origin main >/dev/null 2>&1 || { good=false; echo "    accepted push failed"; }
+    [[ "$(head_of "$W/remote.git" main)" == "$new" && -f "$W/post-receive.ran" ]] || { good=false; echo "    push or post-receive did not happen"; }
+    teardown
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_init_and_clone_with_reference_transaction() {
+    local desc="git init and git clone still work with the global hooks (no repository yet to find a hook in)"
+    setup; local good=true out
+    out="$(P=without g init -q "$W/fresh" 2>&1)" || { good=false; echo "    init failed: $out"; }
+    out="$(P=without g clone -q "$W/remote.git" "$W/clone" 2>&1)" || { good=false; echo "    clone failed: $out"; }
+    [[ "$(head_of "$W/clone")" == "$(head_of "$W/remote.git" main)" ]] || good=false
+    [[ -z "$out" ]] || { good=false; echo "    clone printed: $out"; }
+    teardown
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+# raw_tree REPO MODE NAME BLOB: writes a tree object with one entry, as
+# given, bypassing the checks git mktree makes; prints its id.
+raw_tree() {
+    { printf '%s %s\0' "$2" "$3"; perl -e 'print pack("H*", $ARGV[0])' "$4"; } \
+        | g -C "$1" hash-object -t tree -w --literally --stdin
+}
+
+test_git_config_fsck_objects() {
+    local desc="the shared git config checks fetched objects: a tree with a .git entry fails the clone, a zero-padded file mode only warns"
+    setup; local good=true out blob tree commit
+    blob="$(printf 'x\n' | g -C "$W/remote.git" hash-object -w --stdin)"
+    tree="$(raw_tree "$W/remote.git" 100644 .git "$blob")"
+    commit="$(g -C "$W/remote.git" commit-tree "$tree" -m bad)"
+    g -C "$W/remote.git" update-ref refs/heads/main "$commit"
+    if out="$(P=without g clone -q "file://$W/remote.git" "$W/bad" 2>&1)"; then good=false; echo "    clone of a .git tree entry went through"; fi
+    [[ "$out" == *"fsck error"* ]] || { good=false; echo "    output: $out"; }
+    tree="$(raw_tree "$W/remote.git" 0100644 a "$blob")"
+    commit="$(g -C "$W/remote.git" commit-tree "$tree" -m padded)"
+    g -C "$W/remote.git" update-ref refs/heads/main "$commit"
+    out="$(P=without g clone -q "file://$W/remote.git" "$W/padded" 2>&1)" || { good=false; echo "    zero-padded clone failed: $out"; }
+    [[ "$out" == *zeroPaddedFilemode* ]] || { good=false; echo "    no warning: $out"; }
+    teardown
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_every_hook_name_linked() {
+    local desc="every hook name in githooks(5) is a script or a link to _passthrough, except the four that must not be"
+    local good=true n hooks="$GIT_SRC/hooks"
+    for n in applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit prepare-commit-msg \
+        commit-msg post-commit pre-rebase post-checkout post-merge pre-push pre-receive update proc-receive \
+        post-receive post-update pre-auto-gc post-rewrite \
+        sendemail-validate p4-changelist p4-prepare-changelist p4-post-changelist p4-pre-submit; do
+        case "$n" in
+            pre-commit|pre-push) [[ -f "$hooks/$n" && ! -L "$hooks/$n" && -x "$hooks/$n" ]] || { good=false; echo "    $n missing"; } ;;
+            *) [[ "$(readlink "$hooks/$n")" == _passthrough ]] || { good=false; echo "    $n is not a link to _passthrough"; } ;;
+        esac
+    done
+    # never linked: replaces git's own behaviour (push-to-checkout) or runs on
+    # every ref/index write (reference-transaction, post-index-change)
+    for n in push-to-checkout reference-transaction post-index-change fsmonitor-watchman; do
+        [[ ! -e "$hooks/$n" && ! -L "$hooks/$n" ]] || { good=false; echo "    $n should not exist"; }
+    done
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
 echo "== global git hooks and gitignore =="
 test_pre_commit_clean_runs_repo_hook
 test_pre_commit_blocks_secret
@@ -306,6 +478,14 @@ test_other_hooks_pass_through
 test_repo_hook_found_from_worktree
 test_repo_hooks_dir_is_global_dir
 test_global_ignore_patterns
+test_repo_gitleaks_config_ignored
+test_repo_gitleaks_config_opt_in
+test_gitattributes_cannot_hide_secret
+test_pre_commit_temporary_index
+test_server_side_hooks_pass_through
+test_init_and_clone_with_reference_transaction
+test_git_config_fsck_objects
+test_every_hook_name_linked
 
 echo ""
 echo "$PASS passed, $FAIL failed"

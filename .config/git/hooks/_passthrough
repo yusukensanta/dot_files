@@ -1,14 +1,31 @@
 #!/usr/bin/env bash
-# The other client-side hooks in this directory are symlinks to this file.
-# A global core.hooksPath makes git ignore every per-repo hook, not just the
-# two that scan for secrets; this runs the repository's own hooks/<name>
-# (Gerrit's commit-msg, git-lfs's post-checkout, ...) with the same
-# arguments and standard input, and exits with its status.
+# Every other hook name in githooks(5) is a symlink to this file, server-side
+# ones (pre-receive, update, ...) included. A global core.hooksPath makes git
+# ignore every per-repo hook, not just the two that scan for secrets, and on
+# a machine that also hosts bare repos that would silently switch off their
+# pre-receive/update checks. This runs the repository's own hooks/<name>
+# (Gerrit's commit-msg, git-lfs's post-checkout, a server's pre-receive, ...)
+# with the same arguments, standard input and output, and exits with its
+# status, so a repo hook that rejects a push still rejects it.
+# No link for:
+# - fsmonitor-watchman: git runs it from the path in core.fsmonitor, never
+#   through core.hooksPath.
+# - push-to-checkout: its mere presence replaces git's own update of a
+#   pushed-to worktree (receive.denyCurrentBranch=updateInstead), so a
+#   passthrough with no repo hook would leave that worktree stale.
+# - reference-transaction, post-index-change: they run on every ref update
+#   and index write; a process each time made a 100-commit rebase ~10x
+#   slower, for hooks almost no repo has. A repo that needs them can set its
+#   own core.hooksPath.
 
 set -u
+# Parameter expansion rather than basename/dirname: post-checkout and
+# post-rewrite can run often, and each fork shows.
 # shellcheck disable=SC2034  # read by _lib.sh
-HOOK_NAME="$(basename "$0")"
+HOOK_NAME="${0##*/}"
+hooks_dir="${BASH_SOURCE[0]%/*}"
+[[ "$hooks_dir" == "${BASH_SOURCE[0]}" ]] && hooks_dir=.
 # shellcheck source=_lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
+source "$hooks_dir/_lib.sh"
 
 run_repo_hook "$@"

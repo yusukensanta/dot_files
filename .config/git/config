@@ -12,10 +12,14 @@
 # `git add -p` fails on interactive.diffFilter.
 #
 # core.hooksPath runs the gitleaks secret scan in ~/.config/git/hooks on every
-# commit and push in every repo. Every client-side hook there (the rest via
-# _passthrough) then runs the repo's own .git/hooks/<name>. A repo that sets its own core.hooksPath (husky, for one)
-# replaces this one and is not scanned. The global gitignore is
-# ~/.config/git/ignore, which git reads without being told.
+# commit and push in every repo, with gitleaks' built-in rules (a repo's own
+# .gitleaks.toml/.gitleaksignore count only after
+# `git config dotfiles.gitleaksRepoConfig true` in it). Every hook git runs
+# through core.hooksPath, server-side ones such as pre-receive included, then
+# runs the repo's own hooks/<name> (the rest via _passthrough). A repo that
+# sets its own core.hooksPath (husky, for one) replaces this one and is not
+# scanned. The global gitignore is ~/.config/git/ignore, which git reads
+# without being told.
 
 [core]
   pager = delta
@@ -50,3 +54,33 @@
 
 [pull]
   rebase = true
+
+# Check every object fetched, cloned or received (pushed into a repo on this
+# machine) before it is stored: malformed trees and commits, and paths such
+# as .git/ or ../ that are used to attack the checkout, then fail the
+# transfer. transfer.* covers both directions; fetch/receive are set too so
+# nothing more specific turns either off.
+# Some old public history has harmless defects that would also fail it:
+# ohmyzsh/ohmyzsh does not clone without zeroPaddedFilemode below. These
+# few are downgraded to a warning, everything else stays an error. Another
+# one hit while cloning is named in the error ("error in commit <sha>:
+# <msgId>: ..."); add it the same way, or pass -c fetch.fsckObjects=false
+# for that one clone.
+[transfer]
+  fsckObjects = true
+
+[fetch]
+  fsckObjects = true
+
+[fetch "fsck"]
+  zeroPaddedFilemode = warn
+  badTimezone = warn
+  missingSpaceBeforeDate = warn
+
+[receive]
+  fsckObjects = true
+
+[receive "fsck"]
+  zeroPaddedFilemode = warn
+  badTimezone = warn
+  missingSpaceBeforeDate = warn

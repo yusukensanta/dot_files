@@ -36,9 +36,11 @@ done
 # bun completions
 [[ -s "$HOME/.bun/_bun" ]] && source "$HOME/.bun/_bun"
 
-# bun
+# bun: global installs (bun add -g) land in ~/.bun/bin. Appended, after the
+# system directories, so a package can't shadow ls, git or sudo; only when
+# the directory exists.
 export BUN_INSTALL="$HOME/.bun"
-export PATH="$BUN_INSTALL/bin:$PATH"
+[[ -d "$BUN_INSTALL/bin" ]] && path+=("$BUN_INSTALL/bin")
 export GPG_TTY=$TTY  # zsh builtin — avoids forking `tty` on every startup
 
 # === STARTUP MESSAGE ===

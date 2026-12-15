@@ -2,7 +2,9 @@
 # Global pre-push hook (core.hooksPath in ~/.config/git/config): scans every
 # commit the push would send with gitleaks and blocks the push on any
 # finding, then runs the repository's own hooks/pre-push, if it has one,
-# with the same arguments and standard input.
+# with the same arguments and standard input. The repo's own .gitleaks.toml
+# and .gitleaksignore are not used unless it opts in (see run_gitleaks in
+# _lib.sh).
 #
 # git passes the remote's name and URL as arguments, and one line per ref on
 # standard input: <local ref> <local sha> <remote ref> <remote sha>.
@@ -13,7 +15,7 @@
 #     reachable from <local sha> that no ref of this remote has, or the
 #     ref's whole history when the push names a URL or path instead of a
 #     configured remote (a secret already in old history then blocks such
-#     pushes until it is in .gitleaksignore).
+#     pushes until it is removed, or allowed as run_gitleaks describes).
 # Deleting a ref sends no commits, so it is not scanned.
 
 set -u
@@ -54,7 +56,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         failed=true
         continue
     fi
-    if ! gitleaks git --log-opts="$range" --redact --no-banner --verbose; then
+    if ! run_gitleaks --log-opts="$range"; then
         blocked "the commits for $local_ref -> $remote_ref"
         failed=true
     fi

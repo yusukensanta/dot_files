@@ -216,15 +216,23 @@ work and personal by directory:
 `pre-commit` scans the staged changes with `gitleaks git --pre-commit --staged`,
 and `pre-push` scans the commits the push would send (those the remote does not
 have yet). A finding blocks the commit or push and is printed with the secret
-redacted. Both then run the repo's own `.git/hooks/<name>`, and so do the
-other client-side hooks there (`commit-msg`, `post-checkout`, ...: symlinks to
-`_passthrough`), since a global `core.hooksPath` would otherwise switch off
-every per-repo hook. A tool that installs hooks (`git lfs install`, say) now
+redacted. The scan uses gitleaks' built-in rules: the scanned repo's own
+`.gitleaks.toml` and `.gitleaksignore` are not used (a one-line notice says so)
+unless you opt that repo in, and its `.gitattributes` can't mark a file binary
+to hide it (git 2.42+); see [Security notes](https://github.com/yusukensanta/dot_files#security-notes). Both then run the
+repo's own `.git/hooks/<name>`, and so do all the other hooks git runs through
+`core.hooksPath` (`commit-msg`, `post-checkout`, and on a machine that hosts
+bare repos `pre-receive` and `update`, ...: symlinks to `_passthrough`),
+since a global `core.hooksPath` would otherwise switch off every per-repo hook.
+Three are left out on purpose: `push-to-checkout` (its presence replaces git's
+own update of a pushed-to worktree), and `reference-transaction` and
+`post-index-change` (they run on every ref update and index write); a repo
+that needs them can set its own `core.hooksPath`.
+A tool that installs hooks (`git lfs install`, say) now
 writes them into `~/.config/git/hooks`, which `sync_to_host.sh` replaces: put
 those in the repo's `.git/hooks` instead. Without gitleaks both hooks block;
-`install_zsh_tools.sh` installs it. A false positive goes in the repo's
-`.gitleaksignore` (or a `gitleaks:allow` comment on the line); `--no-verify`
-skips every hook once. A repo that sets its own `core.hooksPath` (husky, for
+`install_zsh_tools.sh` installs it. A false positive gets a `gitleaks:allow`
+comment on the line; `--no-verify` skips every hook once. A repo that sets its own `core.hooksPath` (husky, for
 one) replaces the global one and is not scanned, and a `core.hooksPath` in
 `~/.gitconfig` wins over the shared one.
 `~/.config/git/ignore` (git reads it without being told) keeps common secret
@@ -613,6 +621,81 @@ sheldon, Neovim, the Windows Neovim config; compared by checksum before copying)
 so a sync that replaces nothing triggers no rebuild. Parts skipped with
 `SYNC_SKIP` keep their caches, and `--dry-run` lists what it would clear without
 deleting anything.
+
+## Security notes
+
+**What is pinned.** Code this repo fetches from elsewhere is pinned, so an
+upstream change reaches a machine only when a pin here is changed:
+
+- Release binaries the installers download (gitleaks, starship, sheldon, fzf,
+  mise): a version and the sha256 of each platform's asset in
+  `scripts/lib/pins.sh`; TPM: a commit, also there.
+- tmux-resurrect: a release tag in `.tmux.conf`. TPM clones a plugin only when
+  it is missing, so after a pin moves, delete `~/.tmux/plugins/<name>` and
+  press prefix + I.
+- zsh plugins: commits in `.config/sheldon/plugins.toml`. Neovim plugins: the
+  commits in `lazy-lock.json`, which syncs restore and never update. Mason's
+  package registry: a release tag in `.config/nvim/lua/plugins/lsp.lua`.
+- CI: actions by commit SHA and the Python tools by version and sha256
+  (`.github/requirements-ci.txt`), both bumped by Dependabot; the Ubuntu
+  container images by digest.
+
+`scripts/check_pins.sh` looks up each pin outside Dependabot's reach and
+prints a table of those with a newer upstream (exit 1), or that could not be
+looked up (exit 2). `.github/workflows/pin-check.yml` runs it every week and
+on demand; locally it needs jq and a logged-in `gh` (or `GITHUB_TOKEN`). To
+bump a pin, edit it (for a release binary, the version and every sha256: take
+them from the release's checksum file and check them against the downloaded
+asset), then run the tests.
+
+**Accepted risks.**
+
+- Homebrew is installed with its own installer script from its default
+  branch, as upstream documents it.
+- tmux-continuum is pinned by commit (`CONTINUUM_COMMIT` in
+  `scripts/lib/pins.sh`, cloned by `install_libraries.sh`), not by a release
+  tag: its only tag (v3.1.0, 2015) predates the fixes for automatic restore and
+  concurrent saves. A machine where TPM cloned it first keeps that checkout.
+- blink.cmp downloads its prebuilt fuzzy matcher (a native library) from its
+  tagged release, checked only against a sha256 from that same release (see
+  `.config/nvim/lua/plugins/completion.lua` for building it from source).
+- OSC 52 copy stays on in Alacritty (`osc52 = "OnlyCopy"`): it is how Neovim
+  and tmux reach the local clipboard over SSH. Text printed raw to the
+  terminal outside tmux, such as a crafted directory name in the prompt, can
+  therefore overwrite the clipboard (not read it); check what you paste from
+  an untrusted checkout. Inside tmux, programs can't set the clipboard this
+  way (`set-clipboard external`).
+- rust-analyzer runs a project's build scripts and proc macros, which is
+  running its code. It does so only under the path prefixes in
+  `vim.g.rust_trusted_roots`, set per machine in `.config/nvim/lua/local/`
+  (untracked); elsewhere they are off and Neovim says how to trust a project.
+- On git older than 2.42 a repo's `.gitattributes` can still mark a file
+  binary, which gitleaks skips.
+
+**gitleaks and a repo's own config.** The hooks ignore the scanned repo's
+`.gitleaks.toml` (which could allowlist any path) and `.gitleaksignore` (which
+could list any finding), because a clone could otherwise turn its own scan
+off. For a repo whose files you have reviewed, opt back in, in that repo:
+
+```bash
+git config dotfiles.gitleaksRepoConfig true
+```
+
+This is local git config, never committed, so a repo can't do it for itself.
+
+**tmux saved sessions.** tmux-resurrect saves to
+`~/.local/share/tmux/resurrect`, which the config creates as mode 700. Pane
+contents (scrollback, which can hold anything printed in a terminal) are not
+saved; to save them on one machine, put
+`set -g @resurrect-capture-pane-contents 'on'` in `~/.tmux.conf.local`. A
+`pane_contents.tar.gz` saved before this change stays there until you delete it.
+
+**`claude/CLAUDE.md` is the owner's personal policy.** `sync_to_host.sh`
+installs it as `~/.claude/CLAUDE.md`, the instructions Claude Code follows in
+every project. It tells Claude to create a branch, commit, push and open a pull
+request for any requested change without asking first, and to install plugins
+and run other routine commands without asking. Read it before installing it,
+or skip it with `SYNC_SKIP=claude-md`.
 
 ## Notes
 
