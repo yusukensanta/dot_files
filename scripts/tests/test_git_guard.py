@@ -416,6 +416,79 @@ class HiddenDirectories(GuardCase):
         ])
         self.assert_all(None, ["sudo -s", "sudo -s 'git status'", "sudo 'ls -l'"])
 
+    def test_env_split_string_escapes_ask(self):
+        self.assert_all("ask", [
+            "env -S 'git\\_push\\_origin\\_main'", "env -S 'g\\it push origin main'",
+            "env -S '${G} push origin main'", "env -S'git push origin main\\c' x",
+            "env -C b -S 'git push ${R}'", "env --split-string='git\\tpush'",
+        ])
+        self.assert_all("deny", ["env -S 'git push origin main'", "env -S '-C b git push'"])
+
+    def test_xargs_and_coproc_options_are_not_the_command(self):
+        self.assert_all("deny", [
+            "cd b && xargs -a git git push origin main", "cd b && xargs -I git git push origin main",
+            "cd b && xargs --arg-file=git git push origin main",
+            "cd b && xargs --arg-file git git push origin main",
+            "cd b && xargs -d gh -n 1 git push origin main",
+            "cd b && xargs -P 2 -L 1 -s 100 -E x git push origin main",
+            "coproc git { git push origin main; }", "coproc gh { git push origin main; }",
+            "coproc git push origin main", "exec -a git git push origin main",
+            "cd b && timeout -s KILL 5 git git push",
+        ])
+        self.assert_all(None, ["xargs -I git echo hi", "coproc git { echo hi; }",
+                               "xargs -a gh grep -l x", "coproc cat"])
+
+    def test_less_common_assignments_change_the_git_environment(self):
+        self.assert_all("ask", [
+            "set -a; source x; git push", "set -a\ngit push", "set -o allexport; git push",
+            "declare -n r=GIT_DIR; r=b/.git; git push", "typeset -n r; git push",
+            "local -n r=GIT_DIR; git push",
+            "printf -v GIT_DIR %s b/.git; git push", "printf -vGIT_DIR %s b/.git; git push",
+            "read GIT_DIR <<< b/.git; git push", "read -r GIT_DIR < f; git push",
+            "read -r -a GIT_CONFIG_PARAMETERS < f; git push",
+            "mapfile -t GIT_X < f; git push", "readarray GIT_DIR < f; git push",
+            'read -r "$V" < f; git push', 'printf -v "$V" %s x; git push',
+        ])
+        self.assert_all(None, [
+            "read -r line < f; git push", "printf -v out %s x; git push", "printf '%s' GIT_DIR; git push",
+            "mapfile -t lines < f; git push", "declare -a arr=(1); git push", "set -e; git push",
+            "set -euo pipefail; git push", "declare -n r=OTHER; git push",
+        ])
+
+    def test_functions_defined_after_keywords_are_seen(self):
+        self.assert_all("ask", [
+            'if true; then git() { command git -C b "$@"; }; fi; git push',
+            'while false; do :; done; { git() { :; }; }; git push',
+            'if false; then :; else git() { :; }; fi; git push',
+            'for x in 1; do git () { :; }; done; git push',
+            'if true; then function git { :; }; fi; git push',
+            'function git() { :; }; git push', '! git() { :; }; git push',
+        ])
+        self.assert_all(None, ['if true; then f() { :; }; fi; git push', 'if true; then git status; fi; git push'])
+
+    def test_review_follow_ups(self):
+        self.assert_all("ask", [
+            "coproc { cd b; git push; }", "coproc c { cd b; git push; }",
+            "time git() { :; }; git push", "time -p git() { :; }; git push",
+            "printf -v x -v GIT_DIR %s b/.git; git push",
+            "builtin read GIT_DIR < f; git push", "command printf -v GIT_DIR %s b/.git; git push",
+            "read -a GIT_X < f; git push", "read -raGIT_X < f; git push",
+            "getopts ab GIT_DIR; git push", "mapfile -d , GIT_X < f; git push",
+        ])
+        self.assert_all("deny", [
+            "cd b && /usr/bin/time -o git -v git push", "cd b && \\time -f gh -p git push",
+            "cd b && /usr/bin/time -o git -- git push", "cd b && /usr/bin/time --output=git git push",
+            "cd b && timeout -s git 5 git push",
+        ])
+        self.assert_all(None, [
+            "read -d $'\\0' x; git push origin feat/x",
+            'read -r -p "Branch $B? " ans; git push origin feat/x',
+            'read -t "$T" x; git push origin feat/x', "read -u 3 -n 1 x; git push",
+            "mapfile -t -d , -n 2 -O 0 -s 1 -u 3 -C cb -c 5 arr < f; git push",
+            "set -- -a b; git push origin feat/x", "set x -a; git push",
+            "printf -v x %s y; git push", "time git status; git push",
+        ])
+
     def test_sourcing_through_a_builtin_is_seen(self):
         self.assert_all("ask", [
             "builtin . ./env.sh && git push", "command . ./env.sh && git push",
