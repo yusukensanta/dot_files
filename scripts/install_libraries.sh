@@ -24,13 +24,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/platform.sh"
 # shellcheck source=lib/local_settings.sh
 source "$SCRIPT_DIR/lib/local_settings.sh"
+# shellcheck source=lib/pins.sh
+source "$SCRIPT_DIR/lib/pins.sh"
+# shellcheck source=lib/release.sh
+source "$SCRIPT_DIR/lib/release.sh"
 
 have() { command -v "$1" &>/dev/null; }
-
-# macOS has shasum but no sha256sum (unless GNU coreutils is on PATH).
-sha256_of() {
-  if have sha256sum; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
-}
 
 LIBRARIES_STEPS="packages macos fonts mise tpm docker cargo neovim"
 # coursier: nvim-metals installs and updates Metals (the Scala language
@@ -310,12 +309,30 @@ install_fonts() {
 
 # mise replaces asdf: single Rust binary, no shim-per-invocation
 # overhead, and its registry resolves common tools automatically without
-# a separate "plugin add" step.
+# a separate "plugin add" step. Homebrew on macOS; on Linux the pinned
+# release (MISE_VERSION and its checksums in lib/pins.sh) into
+# ~/.local/bin, checked against its sha256, instead of mise.run's script.
+install_mise_release() {
+  local platform os
+  if ! platform="$(release_platform)"; then
+    echo "error: no mise release for $(uname -s) $(uname -m)" >&2
+    return 1
+  fi
+  # mise names its assets linux-x64-musl / macos-arm64, ...
+  case "$platform" in
+    linux_*) os="linux-${platform#linux_}-musl" ;;
+    darwin_*) os="macos-${platform#darwin_}" ;;
+  esac
+  install_release_binary mise \
+    "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-${os}.tar.gz" \
+    "$(mise_sha256_for "$platform")" mise/bin/mise
+}
+
 install_mise_and_runtimes() {
   if ! have mise; then
     case "$OS" in
       Darwin) brew install mise ;;
-      Linux) curl -fsSL https://mise.run | sh ;;
+      Linux) install_mise_release ;;
     esac
   fi
 
@@ -355,12 +372,32 @@ use_mise_tools() {
 
 # === TMUX ===
 
+# clone_at_commit REPO DIR COMMIT: clones github.com/REPO into DIR and checks
+# out COMMIT; a checkout that fails is removed so a re-run tries again. An
+# existing DIR is left alone.
+clone_at_commit() {
+  local repo="$1" dir="$2" commit="$3"
+  [[ -d "$dir" ]] && return 0
+  git clone --quiet "https://github.com/$repo" "$dir"
+  if ! git -C "$dir" -c advice.detachedHead=false checkout --quiet "$commit"; then
+    rm -rf "$dir"
+    echo "error: $repo has no commit $commit; not installed" >&2
+    return 1
+  fi
+}
+
 # tmux plugin manager — .tmux.conf's `run '~/.tmux/plugins/tpm/tpm'` (at
 # the bottom of the file, initializing every @plugin declared above it)
-# is a no-op with nothing to run until this exists.
+# is a no-op with nothing to run until this exists. Checked out at
+# TPM_COMMIT (lib/pins.sh), not whatever master is today.
+# tmux-continuum is installed here too, at CONTINUUM_COMMIT: its @plugin line
+# can't pin a commit (TPM hands '#ref' to git clone -b), and TPM skips a
+# plugin whose directory already exists.
 install_tpm() {
-  local tpm_dir="$HOME/.tmux/plugins/tpm"
-  [[ -d "$tpm_dir" ]] || git clone --depth 1 https://github.com/tmux-plugins/tpm "$tpm_dir"
+  local plugins="$HOME/.tmux/plugins" status=0
+  clone_at_commit tmux-plugins/tpm "$plugins/tpm" "$TPM_COMMIT" || status=1
+  clone_at_commit tmux-plugins/tmux-continuum "$plugins/tmux-continuum" "$CONTINUUM_COMMIT" || status=1
+  return "$status"
 }
 
 # === DOCKER ===
@@ -370,30 +407,89 @@ install_docker_darwin() {
   echo "Docker Desktop installed. Launch it once from Applications to finish setup."
 }
 
-# Note for a work machine: this adds you to the `docker` group, which is
+# Docker's apt signing key (https://docs.docker.com/engine/install/ubuntu/).
+# The downloaded key is written to the keyring only when it is this one.
+DOCKER_GPG_FINGERPRINT=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+
+# is_interactive: true when stdin is a terminal someone can answer on.
+is_interactive() { [[ -t 0 ]]; }
+
+# confirm_or_print WHAT CMD...: runs CMD only after a "y" on a terminal. Not
+# interactive (piped, CI, </dev/null) or any other answer: CMD is not run,
+# and printed so it can be run by hand. Always returns 0.
+confirm_or_print() {
+  local what="$1" answer=""
+  shift
+  if is_interactive; then
+    printf '%s\n  %s\nRun it now? [y/N] ' "$what" "$*"
+    read -r answer || answer=""
+  else
+    echo "$what"
+    echo "  Not interactive, so skipped. To do it, run by hand: $*"
+    return 0
+  fi
+  case "$answer" in
+    y | Y | yes | YES) "$@" ;;
+    *) echo "  Skipped. To do it later, run: $*" ;;
+  esac
+}
+
+# docker_key_fingerprint FILE: prints the fingerprint of the one primary key
+# in FILE (armored or not); fails when FILE holds no key or more than one.
+docker_key_fingerprint() {
+  local type fpr primaries=0 want_fpr=false found=""
+  # Field 10 of a with-colons "fpr" record is the fingerprint.
+  while IFS=: read -r type _ _ _ _ _ _ _ _ fpr _; do
+    case "$type" in
+      pub) primaries=$((primaries + 1)); want_fpr=true ;;
+      sub) want_fpr=false ;;
+      fpr) if $want_fpr; then found="$fpr"; want_fpr=false; fi ;;
+    esac
+  done < <(gpg --batch --with-colons --show-keys "$1" 2>/dev/null)
+  [[ "$primaries" -eq 1 && -n "$found" ]] || return 1
+  echo "$found"
+}
+
+# Note for a work machine: this can add you to the `docker` group, which is
 # as good as root on this machine; Docker Desktop (macOS) has license terms
 # for use at a company. LIBRARIES_SKIP=docker leaves the step out.
 install_docker_linux() {
   # Only runs when docker isn't already installed (see install_docker) —
   # `apt-get remove containerd runc` would otherwise cascade into removing
-  # an already-installed docker-ce on a re-run.
-  sudo apt-get remove -y docker docker-engine docker.io containerd runc
+  # an already-installed docker-ce on a re-run. Removing packages another
+  # tool may rely on is asked first.
+  confirm_or_print "Docker's packages conflict with the distro's docker/containerd/runc; remove those:" \
+    sudo apt-get remove -y docker docker-engine docker.io containerd runc
   sudo apt-get update
   sudo apt-get install -y apt-transport-https ca-certificates curl software-properties-common
   # $ID (ubuntu/debian) from /etc/os-release: Docker publishes separate
   # apt repos per distro, not just per codename.
   # shellcheck disable=SC1091
   if [[ -r /etc/os-release ]]; then . /etc/os-release; fi
-  local docker_repo_os="${ID:-ubuntu}"
-  curl -fsSL "https://download.docker.com/linux/${docker_repo_os}/gpg" | sudo gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg
+  local docker_repo_os="${ID:-ubuntu}" key fpr
+  key="$(mktemp)"
+  if ! curl --proto '=https' -fsSL -o "$key" "https://download.docker.com/linux/${docker_repo_os}/gpg"; then
+    rm -f "$key"
+    echo "error: could not download Docker's apt key" >&2
+    return 1
+  fi
+  fpr="$(docker_key_fingerprint "$key")" || fpr=""
+  if [[ "$fpr" != "$DOCKER_GPG_FINGERPRINT" ]]; then
+    rm -f "$key"
+    echo "error: Docker's apt key has fingerprint '${fpr:-none}', expected $DOCKER_GPG_FINGERPRINT; not adding the repository" >&2
+    return 1
+  fi
+  sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg < "$key"
+  rm -f "$key"
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/${docker_repo_os} $(lsb_release -cs) stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
   sudo apt-get update
   apt-cache policy docker-ce
 
   sudo apt-get install -y docker-ce
   sudo service docker start
-  sudo usermod -aG docker "$USER"
-  echo "Added $USER to the docker group. Log out/in (or run: newgrp docker) for it to take effect."
+  confirm_or_print "Add $USER to the docker group, so docker runs without sudo (this is as good as root on this machine):" \
+    sudo usermod -aG docker "$USER"
+  echo "Once $USER is in the docker group, log out/in (or run: newgrp docker) for it to take effect."
 }
 
 install_docker() {
@@ -415,17 +511,15 @@ install_docker() {
 # path instead of two.
 #
 # cargo-nextest is the test runner neotest/rustaceanvim pick up for Rust
-# (see .config/nvim/lua/plugins/lang/rust.lua). Its binary is cargo-nextest
-# and upstream asks for --locked, so it is the one crate installed with a
-# flag; the third array holds each crate's extra `cargo install` flags.
+# (see .config/nvim/lua/plugins/lang/rust.lua); its binary is cargo-nextest.
+# Every crate is built with --locked: the dependency versions its authors
+# released and tested (Cargo.lock), not whatever semver allows today.
 install_cargo_tools() {
   local tool_crates=(fselect git-delta eza zoxide cargo-nextest hyperfine tokei)
   local tool_bins=(fselect delta eza zoxide cargo-nextest hyperfine tokei)
-  local tool_flags=("" "" "" "" "--locked" "" "")
   local i
   for i in "${!tool_crates[@]}"; do
-    # shellcheck disable=SC2086 # flags are intentionally word-split (empty = none)
-    have "${tool_bins[$i]}" || cargo install ${tool_flags[$i]} "${tool_crates[$i]}"
+    have "${tool_bins[$i]}" || cargo install --locked "${tool_crates[$i]}"
   done
 }
 
@@ -439,11 +533,38 @@ install_cargo_tools() {
 # loaded_ruby_provider/loaded_node_provider = 0, so `gem`/`npm install -g
 # neovim` would just be dead weight (and the slowest step in this script).
 #
-# Then install/sync Neovim plugins (lazy.nvim — see
-# .config/nvim/lua/config/lazy.lua).
+# Then the plugins (lazy.nvim, see .config/nvim/lua/config/lazy.lua), at the
+# commits in the repo's lazy-lock.json: never `Lazy sync`/`update`, which
+# move every plugin past the lockfile and rewrite it.
 setup_neovim() {
   pip install pynvim
-  nvim --headless "+Lazy! sync" +qa
+  restore_nvim_plugins
+}
+
+# Mirrors lazy_restore in sync_to_host.sh (which explains each step): install
+# what is missing, put the repo's lockfile in place, restore and clean, and
+# put the repo's lockfile back again, as lazy rewrites it after each command.
+# The repo's own lazy-lock.json is only read. On a machine whose Neovim
+# config is not synced yet (this script runs before sync_to_host.sh) there
+# is nothing to install into; Neovim's first start installs the plugins at
+# the locked commits once it is.
+restore_nvim_plugins() {
+  local config="$HOME/.config/nvim" repo_lock="$SCRIPT_DIR/../.config/nvim/lazy-lock.json" status=0
+  if [[ ! -f "$config/init.lua" ]]; then
+    echo "   no Neovim config in $config yet: run sync_to_host.sh, then start nvim once to install its plugins"
+    return 0
+  fi
+  if (cd "$HOME" && nvim --headless "+Lazy! install" +qa) \
+    && cp "$repo_lock" "$config/lazy-lock.json" \
+    && (cd "$HOME" && nvim --headless "+Lazy! restore" "+Lazy! clean" \
+      "+lua if require('lazy.manage.checker').has_errors() then vim.cmd('cquit 1') end" +qa); then
+    echo "   Neovim plugins match lazy-lock.json"
+  else
+    echo "error: Neovim plugin restore failed; run :Lazy to see which plugin" >&2
+    status=1
+  fi
+  cp "$repo_lock" "$config/lazy-lock.json" || status=1
+  return "$status"
 }
 
 # === RUNNING THE STEPS ===

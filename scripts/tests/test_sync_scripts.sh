@@ -685,10 +685,18 @@ if [[ "$*" == *upgrade* ]]; then
     done
 fi
 case "$me" in
-    uname) case "${1:-}" in -r) echo "${FAKE_REL:-6.1.0}" ;; *) echo "${FAKE_OS:-Linux}" ;; esac; exit 0 ;;
+    uname) case "${1:-}" in -r) echo "${FAKE_REL:-6.1.0}" ;; -m) echo "${FAKE_ARCH:-x86_64}" ;; *) echo "${FAKE_OS:-Linux}" ;; esac; exit 0 ;;
     brew) [[ "${1:-}" == "--prefix" ]] && { echo "$FAKE_PREFIX"; exit 0; } ;;
     sudo) if [[ -n "${FAKE_SUDO_DENIED:-}" ]]; then echo "sudo $*" >> "$LOG"; exit 1; fi ;;
-    git) [[ "${1:-}" == clone ]] && mkdir -p "${@: -1}" ;;
+    git) [[ "${1:-}" == clone ]] && mkdir -p "${@: -1}"
+         [[ " $* " == *" checkout "* && -n "${FAKE_GIT_CHECKOUT_FAILS:-}" ]] && { echo "git $*" >> "$LOG"; exit 1; } ;;
+    # Docker's apt key: FAKE_GPG_FPR stands in for a key that is not Docker's.
+    gpg) if [[ " $* " == *" --show-keys "* ]]; then
+             echo "pub:-:4096:1:8D81803C0EBFCD88:1487788586:::-:::escaESCA::::::23::0:"
+             echo "fpr:::::::::${FAKE_GPG_FPR:-9DC858229FC7DD38854AE2D88D81803C0EBFCD88}:"
+             echo "sub:-:4096:1:7EA0A9C3F273FCD8:1487788586::::::s::::::23:"
+             echo "fpr:::::::::D3306A018370199E527AE7997EA0A9C3F273FCD8:"
+         fi ;;
 esac
 echo "$(basename "$0") $*" >> "$LOG"
 exit 0
@@ -723,7 +731,7 @@ test_install_zsh_tools_command_sequence() {
     out="$(run_install_script_stubbed "$script" "sudo apt-get curl cargo starship zsh" ONLY_STUBS=1)"
     [[ "$out" == *"sudo apt-get update"* && "$out" == *"sudo apt-get install -y fd-find"* \
         && "$out" == *"sudo apt-get install -y ripgrep"* \
-        && "$out" == *"cargo install sheldon"* && "$out" != *"brew"* && "$out" == *"exit=0"* ]] || { good=false; echo "    apt path: $out"; }
+        && "$out" == *"cargo install --locked sheldon@"* && "$out" != *"brew"* && "$out" == *"exit=0"* ]] || { good=false; echo "    apt path: $out"; }
     [[ "$(grep -c 'apt-get update' <<< "$out")" == 1 ]] || { good=false; echo "    apt-get update should run exactly once"; }
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
@@ -746,18 +754,18 @@ test_install_zsh_tools_survives_restricted_machine() {
     local script="$SCRIPTS_DIR/install_zsh_tools.sh" out good=true
     # sudo denied, zsh already there: carries on to sheldon, asks sudo once, exits 0
     out="$(run_install_script_stubbed "$script" "sudo apt-get curl cargo starship zsh" ONLY_STUBS=1 FAKE_SUDO_DENIED=1)"
-    [[ "$(grep -c '^sudo ' <<< "$out")" == 1 && "$out" == *"cargo install sheldon"* && "$out" == *"exit=0"* ]] || { good=false; echo "    sudo denied: $out"; }
+    [[ "$(grep -c '^sudo ' <<< "$out")" == 1 && "$out" == *"cargo install --locked sheldon@"* && "$out" == *"exit=0"* ]] || { good=false; echo "    sudo denied: $out"; }
     # sudo denied and no zsh: still runs every later step, then reports failure
     out="$(run_install_script_stubbed "$script" "sudo apt-get curl cargo starship" ONLY_STUBS=1 FAKE_SUDO_DENIED=1)"
-    [[ "$out" == *"cargo install sheldon"* && "$out" == *"exit=1"* ]] || { good=false; echo "    sudo denied, no zsh: $out"; }
+    [[ "$out" == *"cargo install --locked sheldon@"* && "$out" == *"exit=1"* ]] || { good=false; echo "    sudo denied, no zsh: $out"; }
     # no package manager at all
     out="$(run_install_script_stubbed "$script" "curl cargo starship zsh" ONLY_STUBS=1)"
-    [[ "$out" != *"brew"* && "$out" != *"apt-get"* && "$out" == *"cargo install sheldon"* && "$out" == *"exit=0"* ]] || { good=false; echo "    no-pm: $out"; }
+    [[ "$out" != *"brew"* && "$out" != *"apt-get"* && "$out" == *"cargo install --locked sheldon@"* && "$out" == *"exit=0"* ]] || { good=false; echo "    no-pm: $out"; }
     out="$(run_install_script_stubbed "$script" "curl cargo starship" ONLY_STUBS=1)"
     [[ "$out" == *"exit=1"* ]] || { good=false; echo "    no-pm, no zsh: $out"; }
-    # without brew, starship installs unattended into ~/.local/bin (no sudo, no tty prompt)
+    # without brew, starship is the pinned release (no sudo, no tty prompt, no script piped into sh)
     out="$(run_install_script_stubbed "$script" "curl sh cargo zsh" ONLY_STUBS=1)"
-    [[ "$out" == *"sh -s -- -y -b TMP/home/.local/bin"* ]] || { good=false; echo "    starship fallback: $out"; }
+    [[ "$out" == *"https://github.com/starship/starship/releases/download/v"* && "$out" != *$'\n'"sh "* ]] || { good=false; echo "    starship fallback: $out"; }
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
@@ -791,7 +799,7 @@ test_install_zsh_tools_linux_uses_apt_not_brew() {
     # sheldon via their own installers, brew never called
     out="$(run_install_script_stubbed "$script" "brew sudo apt-get curl cargo" ONLY_STUBS=1)"
     [[ "$out" == *"sudo apt-get install -y zsh"* && "$out" == *"sudo apt-get install -y fzf"* \
-        && "$out" == *"starship.rs/install.sh"* && "$out" == *"cargo install sheldon"* ]] || { good=false; echo "    Linux install: $out"; }
+        && "$out" == *"starship/starship/releases/download/"* && "$out" == *"cargo install --locked sheldon@"* ]] || { good=false; echo "    Linux install: $out"; }
     ! grep -q '^brew ' <<< "$out" || { good=false; echo "    brew must not be called on Linux with apt: $out"; }
     # ...and an old tool is upgraded through apt, not brew
     out="$(run_install_script_stubbed "$script" "brew sudo apt-get curl cargo git zsh fzf fd rg bat eza zoxide starship sheldon" ONLY_STUBS=1 FAKE_FZF_VERSION=0.44.1)"
@@ -851,7 +859,7 @@ test_install_zsh_tools_path_order_matches_zsh() {
     _version_probe "$home/.local/bin/sheldon" sheldon 0.6.0
     _version_probe "$home/.cargo/bin/sheldon" sheldon 0.8.5
     out="$(run_install_script_stubbed "$script" "sudo apt-get curl cargo git zsh fzf fd rg bat eza zoxide starship" ONLY_STUBS=1 HOME="$home")"
-    [[ "$out" != *"cargo install sheldon"* && "$out" == *"exit=0"* ]] || { good=false; echo "    ~/.cargo/bin should win over ~/.local/bin: $out"; }
+    [[ "$out" != *"cargo install --locked sheldon@"* && "$out" == *"exit=0"* ]] || { good=false; echo "    ~/.cargo/bin should win over ~/.local/bin: $out"; }
 
     # Both files must know the same Homebrew prefixes, in the same order.
     local zsh_prefixes sh_prefixes
@@ -901,10 +909,10 @@ test_install_zsh_tools_enforces_min_versions() {
     # compared as numbers, not text: 0.9.0 is older than 0.48.0 although "0.9" sorts after "0.48"
     out="$(run_install_script_stubbed "$script" "$all" ONLY_STUBS=1 FAKE_FZF_VERSION=0.9.0 FAKE_UPGRADE_FIXES=fzf)"
     [[ "$out" == *"brew upgrade fzf"* && "$out" == *"exit=0"* ]] || { good=false; echo "    0.9.0 must count as older than 0.48.0: $out"; }
-    # old fzf on apt, apt's is too old as well: falls back to fzf's own installer
-    # (the stubbed git clones nothing runnable, so it stays old -> exit 1)
+    # old fzf on apt, apt's is too old as well: falls back to fzf's pinned release
+    # (the stubbed curl downloads nothing, so the checksum fails and it stays old -> exit 1)
     out="$(run_install_script_stubbed "$script" "sudo apt-get curl cargo git zsh fzf fd rg bat eza zoxide starship sheldon" ONLY_STUBS=1 FAKE_FZF_VERSION=0.44.1)"
-    [[ "$out" == *"sudo apt-get install -y --only-upgrade fzf"*"git clone --depth 1 https://github.com/junegunn/fzf.git TMP/home/.fzf"* \
+    [[ "$out" == *"sudo apt-get install -y --only-upgrade fzf"*"https://github.com/junegunn/fzf/releases/download/v"* \
         && "$out" == *"exit=1"* ]] || { good=false; echo "    apt + upstream fallback: $out"; }
     # ...and the remaining steps still ran before it reported the failure
     [[ "$out" == *"junegunn"*"sheldon"*"lock"* ]] || { good=false; echo "    steps after a failed upgrade should still run: $out"; }
@@ -913,7 +921,7 @@ test_install_zsh_tools_enforces_min_versions() {
     [[ "$out" != *"upgrade"* && "$out" == *"exit=0"* ]] || { good=false; echo "    at minimum: $out"; }
     # old sheldon without brew: reinstalled with its own installer (cargo here), before `sheldon lock`
     out="$(run_install_script_stubbed "$script" "curl cargo git zsh fzf starship sheldon" ONLY_STUBS=1 FAKE_SHELDON_VERSION=0.6.6)"
-    [[ "$out" == *"cargo install sheldon"*"sheldon"*"lock"* && "$out" == *"exit=1"* ]] || { good=false; echo "    old sheldon: $out"; }
+    [[ "$out" == *"cargo install --locked sheldon@"*"sheldon"*"lock"* && "$out" == *"exit=1"* ]] || { good=false; echo "    old sheldon: $out"; }
     # old zsh: upgraded through the package manager; no other way, so still old -> exit 1
     out="$(run_install_script_stubbed "$script" "$all" ONLY_STUBS=1 FAKE_ZSH_VERSION=5.3)"
     [[ "$out" == *"brew upgrade zsh"* && "$out" == *"exit=1"* ]] || { good=false; echo "    old zsh: $out"; }
@@ -1721,7 +1729,7 @@ test_install_libraries_steps() {
     [[ "$out" == *"sudo apt-get install -y docker-ce"* \
         && "$out" == *"mise use --global go@latest"* && "$out" == *"mise use --global poetry@latest"* && "$out" == *"exit=0"* ]] || { good=false; echo "    full run: $out"; }
     # dev tools: Go yq from mise (never apt's Python yq), btop from apt, hyperfine/tokei from cargo
-    [[ "$out" == *"mise use --global yq@latest"* && "$out" == *"sudo apt-get install -y btop"* && "$out" == *"cargo install hyperfine"* && "$out" == *"cargo install tokei"* ]] || { good=false; echo "    dev tools: $out"; }
+    [[ "$out" == *"mise use --global yq@latest"* && "$out" == *"sudo apt-get install -y btop"* && "$out" == *"cargo install --locked hyperfine"* && "$out" == *"cargo install --locked tokei"* ]] || { good=false; echo "    dev tools: $out"; }
     ! grep -qE '^sudo apt-get install .*\byq\b' <<< "$out" || { good=false; echo "    yq must not come from apt"; }
     # the lint_on_edit hook's linters: shellcheck from apt, actionlint from mise
     grep -qE '^sudo apt-get install .*\bshellcheck\b' <<< "$out" && [[ "$out" == *"mise use --global actionlint@latest"* ]] \
@@ -1760,7 +1768,7 @@ test_install_zsh_tools_installs_delta() {
     [[ "$out" == *"brew install git-delta"* && "$out" == *"exit=0"* ]] || { good=false; echo "    brew: $out"; }
     # apt (the stubbed apt-get installs nothing), so cargo builds it
     out="$(run_install_script_stubbed "$script" "sudo apt-get curl cargo zsh starship sheldon" ONLY_STUBS=1)"
-    [[ "$out" == *"sudo apt-get install -y git-delta"*"cargo install git-delta"* && "$out" == *"exit=0"* ]] || { good=false; echo "    apt + cargo: $out"; }
+    [[ "$out" == *"sudo apt-get install -y git-delta"*"cargo install --locked git-delta"* && "$out" == *"exit=0"* ]] || { good=false; echo "    apt + cargo: $out"; }
     out="$(run_install_script_stubbed "$script" "sudo apt-get curl zsh starship sheldon" ONLY_STUBS=1)"
     [[ "$out" == *"exit=0"* ]] || { good=false; echo "    no delta and no cargo must not fail: $out"; }
     out="$(run_install_script_stubbed "$script" "sudo apt-get curl cargo zsh starship sheldon" ONLY_STUBS=1 ZSH_TOOLS_SKIP=delta)"
@@ -1803,11 +1811,9 @@ test_install_gitleaks_release_verifies_checksum() {
         # shellcheck source=/dev/null
         source "$script"
         set +e
-        # shellcheck disable=SC2034  # read by install_gitleaks_release
-        OS_NAME="$2"
-        local sum="$1" machine="$3"
+        local sum="$1" fake_os="$2" fake_machine="$3"
         gitleaks_sha256_for() { echo "$sum"; }
-        uname() { echo "$machine"; }
+        uname() { case "$1" in -m) echo "$fake_machine" ;; *) echo "$fake_os" ;; esac; }
         curl() {
             local a prev=""
             for a in "$@"; do
@@ -1833,6 +1839,318 @@ test_install_gitleaks_release_verifies_checksum() {
         [[ "$(source "$script"; gitleaks_sha256_for "$p")" =~ ^[0-9a-f]{64}$ ]] || { good=false; echo "    no pinned sha256 for $p"; }
     done
     rm -rf "$fixture"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+# run_release_installer SCRIPT FN MEMBER SUM OS MACHINE: sources SCRIPT in a
+# throwaway HOME, makes uname report OS/MACHINE and curl "download" a tarball
+# holding MEMBER (a script printing "fake"), then runs FN. SUM is the sha256
+# FN is told to expect: "pinned" keeps pins.sh's real one (which the fake
+# tarball never matches), "fixture" the fake tarball's own. Prints the URLs
+# fetched, FN's output and "exit=N", then "installed=<second line>" for
+# each file that landed in ~/.local/bin.
+run_release_installer() (
+    # fake_*: not os/machine, which release_platform's own locals would shadow
+    # inside the uname stub (bash scoping is dynamic)
+    local script="$1" fn="$2" member="$3" sum="$4" fake_os="$5" fake_machine="$6" box
+    box="$(mktemp -d)"
+    mkdir -p "$box/src/$(dirname "$member")" "$box/home"
+    printf '#!/bin/sh\necho fake\n' > "$box/src/$member"
+    tar -czf "$box/payload" -C "$box/src" "$member"
+    export HOME="$box/home"
+    # shellcheck source=/dev/null
+    source "$script"
+    set +e
+    local fixture_sum; fixture_sum="$(sha256_of "$box/payload")"
+    uname() { case "$1" in -m) echo "$fake_machine" ;; *) echo "$fake_os" ;; esac; }
+    curl() {
+        local a prev=""
+        for a in "$@"; do
+            [[ "$prev" == -o ]] && cp "$box/payload" "$a"
+            [[ "$a" == https://* ]] && echo "url=$a"
+            prev="$a"
+        done
+    }
+    if [[ "$sum" == fixture ]]; then
+        # every <tool>_sha256_for answers with the fake tarball's checksum
+        gitleaks_sha256_for() { echo "$fixture_sum"; }
+        starship_sha256_for() { echo "$fixture_sum"; }
+        sheldon_sha256_for() { [[ "$1" == darwin_x64 ]] || echo "$fixture_sum"; }
+        fzf_sha256_for() { echo "$fixture_sum"; }
+        mise_sha256_for() { echo "$fixture_sum"; }
+    fi
+    "$fn" 2>&1
+    echo "exit=$?"
+    local f
+    for f in "$box/home/.local/bin/"*; do [[ -f "$f" ]] && echo "installed=$(sed -n 2p "$f")"; done
+    rm -rf "$box"
+)
+
+test_release_installers_pinned_and_checked() {
+    local desc="starship, sheldon, fzf (install_zsh_tools.sh) and mise (install_libraries.sh) come from pinned release assets for each OS/arch (musl on Linux), installed into ~/.local/bin only when the sha256 matches; no curl|sh left"
+    local zt="$SCRIPTS_DIR/install_zsh_tools.sh" il="$SCRIPTS_DIR/install_libraries.sh" good=true out c
+    local STARSHIP_VERSION SHELDON_VERSION FZF_VERSION MISE_VERSION
+    # shellcheck source=../lib/pins.sh
+    source "$SCRIPTS_DIR/lib/pins.sh"
+    local gh=https://github.com
+    # script fn member uname-s uname-m expected-url
+    local cases=(
+        "$zt install_starship_release starship Linux x86_64 $gh/starship/starship/releases/download/v$STARSHIP_VERSION/starship-x86_64-unknown-linux-musl.tar.gz"
+        "$zt install_starship_release starship Linux aarch64 $gh/starship/starship/releases/download/v$STARSHIP_VERSION/starship-aarch64-unknown-linux-musl.tar.gz"
+        "$zt install_starship_release starship Darwin x86_64 $gh/starship/starship/releases/download/v$STARSHIP_VERSION/starship-x86_64-apple-darwin.tar.gz"
+        "$zt install_starship_release starship Darwin arm64 $gh/starship/starship/releases/download/v$STARSHIP_VERSION/starship-aarch64-apple-darwin.tar.gz"
+        "$zt install_sheldon_release sheldon Linux x86_64 $gh/rossmacarthur/sheldon/releases/download/$SHELDON_VERSION/sheldon-$SHELDON_VERSION-x86_64-unknown-linux-musl.tar.gz"
+        "$zt install_sheldon_release sheldon Linux aarch64 $gh/rossmacarthur/sheldon/releases/download/$SHELDON_VERSION/sheldon-$SHELDON_VERSION-aarch64-unknown-linux-musl.tar.gz"
+        "$zt install_sheldon_release sheldon Darwin arm64 $gh/rossmacarthur/sheldon/releases/download/$SHELDON_VERSION/sheldon-$SHELDON_VERSION-aarch64-apple-darwin.tar.gz"
+        "$zt install_fzf_release fzf Linux x86_64 $gh/junegunn/fzf/releases/download/v$FZF_VERSION/fzf-$FZF_VERSION-linux_amd64.tar.gz"
+        "$zt install_fzf_release fzf Linux aarch64 $gh/junegunn/fzf/releases/download/v$FZF_VERSION/fzf-$FZF_VERSION-linux_arm64.tar.gz"
+        "$zt install_fzf_release fzf Darwin x86_64 $gh/junegunn/fzf/releases/download/v$FZF_VERSION/fzf-$FZF_VERSION-darwin_amd64.tar.gz"
+        "$zt install_fzf_release fzf Darwin arm64 $gh/junegunn/fzf/releases/download/v$FZF_VERSION/fzf-$FZF_VERSION-darwin_arm64.tar.gz"
+        "$il install_mise_release mise/bin/mise Linux x86_64 $gh/jdx/mise/releases/download/v$MISE_VERSION/mise-v$MISE_VERSION-linux-x64-musl.tar.gz"
+        "$il install_mise_release mise/bin/mise Linux aarch64 $gh/jdx/mise/releases/download/v$MISE_VERSION/mise-v$MISE_VERSION-linux-arm64-musl.tar.gz"
+        "$il install_mise_release mise/bin/mise Darwin x86_64 $gh/jdx/mise/releases/download/v$MISE_VERSION/mise-v$MISE_VERSION-macos-x64.tar.gz"
+        "$il install_mise_release mise/bin/mise Darwin arm64 $gh/jdx/mise/releases/download/v$MISE_VERSION/mise-v$MISE_VERSION-macos-arm64.tar.gz"
+    )
+    local script fn member os machine url
+    for c in "${cases[@]}"; do
+        read -r script fn member os machine url <<< "$c"
+        # the right asset, installed when its checksum matches
+        out="$(run_release_installer "$script" "$fn" "$member" fixture "$os" "$machine")"
+        [[ "$out" == "url=$url"$'\n'"exit=0"$'\n'"installed=echo fake" ]] || { good=false; echo "    $fn $os/$machine: $out"; }
+        # pins.sh's real checksum never matches the fake asset: refused, nothing installed
+        out="$(run_release_installer "$script" "$fn" "$member" pinned "$os" "$machine")"
+        [[ "$out" == *"checksum mismatch"*"exit=1" && "$out" != *installed=* ]] || { good=false; echo "    $fn $os/$machine with a wrong checksum: $out"; }
+    done
+    # no asset for the platform: nothing downloaded
+    out="$(run_release_installer "$zt" install_sheldon_release sheldon fixture Darwin x86_64)"
+    [[ "$out" != *url=* && "$out" == *"exit=1" ]] || { good=false; echo "    sheldon has no Intel macOS asset: $out"; }
+    out="$(run_release_installer "$zt" install_starship_release starship fixture Linux riscv64)"
+    [[ "$out" != *url=* && "$out" == *"exit=1" ]] || { good=false; echo "    unknown arch: $out"; }
+    # nothing pipes a downloaded script into a shell any more (Homebrew's own
+    # installer, run as upstream documents, is the accepted exception)
+    ! grep -nE 'curl[^#]*\|[[:space:]]*(sudo[[:space:]]+)?(ba|z)?sh\b' "$zt" "$il" || { good=false; echo "    curl | sh is back"; }
+    ! grep -nE '^[^#]*(mise\.run|starship\.rs/install|crate\.sh|junegunn/fzf\.git)' "$zt" "$il" || { good=false; echo "    an unpinned installer is back"; }
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_pins_file_format() {
+    local desc="pins.sh: one VERSION per tool with its '# github:' source, a 40-hex TPM_COMMIT, a sha256 for every platform with an upstream asset, and versions no older than min_versions.sh"
+    local pins="$SCRIPTS_DIR/lib/pins.sh" good=true name p sum
+    for name in GITLEAKS STARSHIP SHELDON FZF MISE; do
+        grep -qE "^${name}_VERSION=[0-9]+(\.[0-9]+)+  # github: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" "$pins" || { good=false; echo "    ${name}_VERSION line"; }
+    done
+    grep -qE '^TPM_COMMIT=[0-9a-f]{40}  # github: tmux-plugins/tpm$' "$pins" || { good=false; echo "    TPM_COMMIT line"; }
+    for name in gitleaks starship sheldon fzf mise; do
+        for p in linux_x64 linux_arm64 darwin_x64 darwin_arm64; do
+            [[ "$name/$p" == sheldon/darwin_x64 ]] && continue
+            sum="$(source "$pins"; "${name}_sha256_for" "$p")"
+            [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { good=false; echo "    no sha256 for $name $p"; }
+        done
+    done
+    [[ -z "$(source "$pins"; sheldon_sha256_for darwin_x64)" ]] || { good=false; echo "    sheldon has no darwin_x64 asset, so no checksum"; }
+    local got
+    got="$(source "$pins"; source "$SCRIPTS_DIR/lib/min_versions.sh"
+        version_ge "$FZF_VERSION" "$(min_version_for fzf)" || echo fzf
+        version_ge "$SHELDON_VERSION" "$(min_version_for sheldon)" || echo sheldon
+        version_ge "$GITLEAKS_VERSION" "$(min_version_for gitleaks)" || echo gitleaks)"
+    [[ -z "$got" ]] || { good=false; echo "    pinned below the minimum: $got"; }
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_cargo_installs_locked_and_pinned() {
+    local desc="cargo installs use --locked; sheldon's is the pinned version"
+    local out good=true version
+    version="$(source "$SCRIPTS_DIR/lib/pins.sh"; echo "$SHELDON_VERSION")"
+    out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_zsh_tools.sh" "sudo apt-get curl cargo zsh starship" ONLY_STUBS=1)"
+    [[ "$out" == *$'\n'"cargo install --locked sheldon@$version"$'\n'* && "$out" == *"cargo install --locked git-delta"* ]] || { good=false; echo "    zsh tools: $out"; }
+    out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "sudo apt-get curl cargo mise pip nvim git gpg dpkg lsb_release apt-cache" ONLY_STUBS=1 LIBRARIES_SKIP="packages macos fonts mise tpm docker neovim")"
+    [[ "$(grep -c '^cargo install --locked ' <<< "$out")" == 7 && "$(grep -c '^cargo install' <<< "$out")" == 7 ]] || { good=false; echo "    libraries: $out"; }
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_install_tpm_pinned_commit() {
+    local desc="install_libraries.sh: tpm is cloned and checked out at pins.sh's TPM_COMMIT; a failed checkout leaves no tpm behind; an existing tpm is left alone"
+    local out good=true commit
+    commit="$(source "$SCRIPTS_DIR/lib/pins.sh"; echo "$TPM_COMMIT")"
+    local skip="packages macos fonts mise docker cargo neovim"
+    out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "git" ONLY_STUBS=1 LIBRARIES_SKIP="$skip")"
+    [[ "$out" == *"git clone --quiet https://github.com/tmux-plugins/tpm TMP/home/.tmux/plugins/tpm"$'\n'"git -C TMP/home/.tmux/plugins/tpm "*"checkout --quiet $commit"$'\n'* && "$out" == *"exit=0" ]] || { good=false; echo "    pinned: $out"; }
+    out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "git" ONLY_STUBS=1 LIBRARIES_SKIP="$skip" FAKE_GIT_CHECKOUT_FAILS=1)"
+    [[ "$out" == *"checkout --quiet $commit"*"exit=1" ]] || { good=false; echo "    failed checkout: $out"; }
+    # the clone made the directory; the failed checkout must remove it
+    local box; box="$(mktemp -d)"
+    ( export HOME="$box"
+      # shellcheck source=/dev/null
+      source "$SCRIPTS_DIR/install_libraries.sh"; set +e
+      git() { if [[ "$1" == clone ]]; then mkdir -p "${*: -1}"; else return 1; fi; }
+      install_tpm 2>/dev/null )
+    [[ ! -e "$box/.tmux/plugins/tpm" ]] || { good=false; echo "    a tpm at the wrong commit was left behind"; }
+    mkdir -p "$box/.tmux/plugins/tpm" "$box/.tmux/plugins/tmux-continuum"
+    out="$(export HOME="$box"
+        # shellcheck source=/dev/null
+        source "$SCRIPTS_DIR/install_libraries.sh"; set +e; git() { echo "git $*"; }; install_tpm)"
+    [[ -z "$out" ]] || { good=false; echo "    existing tpm touched: $out"; }
+    rm -rf "$box"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_install_continuum_pinned_commit() {
+    local desc="install_libraries.sh: the tpm step clones tmux-continuum at pins.sh's CONTINUUM_COMMIT (so TPM skips it); a failed checkout leaves no folder behind; an existing one is left alone; .tmux.conf keeps its @plugin line without #ref"
+    local out good=true commit
+    commit="$(source "$SCRIPTS_DIR/lib/pins.sh"; echo "$CONTINUUM_COMMIT")"
+    [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { good=false; echo "    CONTINUUM_COMMIT is not a 40-hex sha: $commit"; }
+    grep -qE '^CONTINUUM_COMMIT=[0-9a-f]{40}  # github: tmux-plugins/tmux-continuum$' "$SCRIPTS_DIR/lib/pins.sh" || { good=false; echo "    CONTINUUM_COMMIT line format"; }
+    local skip="packages macos fonts mise docker cargo neovim"
+    out="$(run_install_script_stubbed "$SCRIPTS_DIR/install_libraries.sh" "git" ONLY_STUBS=1 LIBRARIES_SKIP="$skip")"
+    [[ "$out" == *"git clone --quiet https://github.com/tmux-plugins/tmux-continuum TMP/home/.tmux/plugins/tmux-continuum"$'\n'"git -C TMP/home/.tmux/plugins/tmux-continuum "*"checkout --quiet $commit"$'\n'"exit=0" ]] || { good=false; echo "    pinned: $out"; }
+    local box; box="$(mktemp -d)"
+    ( export HOME="$box"
+      # shellcheck source=/dev/null
+      source "$SCRIPTS_DIR/install_libraries.sh"; set +e
+      git() { if [[ "$1" == clone ]]; then mkdir -p "${*: -1}"; else return 1; fi; }
+      install_tpm 2>/dev/null )
+    [[ ! -e "$box/.tmux/plugins/tmux-continuum" ]] || { good=false; echo "    a continuum at the wrong commit was left behind"; }
+    # an existing tpm does not stop continuum from being installed; an existing continuum is left alone
+    mkdir -p "$box/.tmux/plugins/tpm"
+    out="$(export HOME="$box"
+        # shellcheck source=/dev/null
+        source "$SCRIPTS_DIR/install_libraries.sh"; set +e; git() { echo "git $*"; }; install_tpm)"
+    [[ "$out" == *"clone --quiet https://github.com/tmux-plugins/tmux-continuum"* && "$out" != *"/tpm "* ]] || { good=false; echo "    with tpm present: $out"; }
+    mkdir -p "$box/.tmux/plugins/tmux-continuum"
+    out="$(export HOME="$box"
+        # shellcheck source=/dev/null
+        source "$SCRIPTS_DIR/install_libraries.sh"; set +e; git() { echo "git $*"; }; install_tpm)"
+    [[ -z "$out" ]] || { good=false; echo "    existing continuum touched: $out"; }
+    rm -rf "$box"
+    grep -qx "set -g @plugin 'tmux-plugins/tmux-continuum'" "$SCRIPTS_DIR/../.tmux.conf" || { good=false; echo "    .tmux.conf continuum @plugin line changed"; }
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_install_libraries_neovim_restores_lockfile() {
+    local desc="install_libraries.sh: the neovim step installs, then restores and cleans to lazy-lock.json (never Lazy sync/update); the repo's lockfile is put back and left unchanged; no config yet -> no nvim run"
+    local script="$SCRIPTS_DIR/install_libraries.sh" repo_lock="$SCRIPTS_DIR/../.config/nvim/lazy-lock.json"
+    local good=true box out before
+    box="$(mktemp -d)"; before="$(cksum < "$repo_lock")"
+    mkdir -p "$box/home/.config/nvim" "$box/bin"
+    : > "$box/home/.config/nvim/init.lua"
+    echo '{"old": "lock"}' > "$box/home/.config/nvim/lazy-lock.json"
+    # nvim stub: logs its arguments and, like lazy.nvim, rewrites the lockfile
+    # after every command; FAKE_RESTORE_FAILS makes the restore exit 1
+    cat > "$box/bin/nvim" <<STUB
+#!/bin/sh
+echo "\$*" >> "$box/nvim.args"
+echo '{"rewritten": 1}' > "\$HOME/.config/nvim/lazy-lock.json"
+case "\$*" in *restore*) [ -n "\$FAKE_RESTORE_FAILS" ] && exit 1 ;; esac
+exit 0
+STUB
+    printf '#!/bin/sh\nexit 0\n' > "$box/bin/pip"
+    chmod +x "$box/bin/nvim" "$box/bin/pip"
+    run_neovim_step() (
+        export HOME="$box/home" PATH="$box/bin:$PATH"
+        # shellcheck source=/dev/null
+        source "$script"; set +e
+        setup_neovim >/dev/null 2>&1
+        echo "exit=$?"
+    )
+    out="$(run_neovim_step)"
+    [[ "$out" == exit=0 && "$(sed -n 1p "$box/nvim.args")" == "--headless +Lazy! install +qa" ]] \
+        && grep -q '^--headless +Lazy! restore +Lazy! clean .*has_errors.* +qa$' <<< "$(sed -n 2p "$box/nvim.args")" \
+        || { good=false; echo "    sequence: $out $(cat "$box/nvim.args")"; }
+    ! grep -qiE 'sync|update' "$box/nvim.args" || { good=false; echo "    Lazy sync/update was run"; }
+    cmp -s "$repo_lock" "$box/home/.config/nvim/lazy-lock.json" || { good=false; echo "    host lockfile is not the repo's afterwards"; }
+    [[ "$(cksum < "$repo_lock")" == "$before" ]] || { good=false; echo "    the repo's lazy-lock.json was changed"; }
+    # a failed restore fails the step, and the lockfile is still put back
+    rm -f "$box/nvim.args"
+    out="$(export FAKE_RESTORE_FAILS=1; run_neovim_step)"
+    [[ "$out" == exit=1 ]] && cmp -s "$repo_lock" "$box/home/.config/nvim/lazy-lock.json" || { good=false; echo "    failed restore: $out"; }
+    # no synced config yet: nothing to restore into
+    rm -rf "$box/home/.config/nvim" "$box/nvim.args"
+    out="$(run_neovim_step)"
+    [[ "$out" == exit=0 && ! -e "$box/nvim.args" ]] || { good=false; echo "    no config: $out"; }
+    ! grep -qE 'Lazy! (sync|update)' "$script" || { good=false; echo "    Lazy sync/update still in the script"; }
+    rm -rf "$box"
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+# run_docker_step [ENV=VALUE...]: runs install_libraries.sh's
+# install_docker_linux with every command stubbed (via
+# run_install_script_stubbed). FAKE_TTY=1 makes it count as interactive,
+# FAKE_ANSWERS is what is typed (printf %b: one line per question). Prints the
+# stubs' log with the step's own output mixed in, then "exit=N".
+run_docker_step() {
+    local box; box="$(mktemp -d)"
+    cat > "$box/run.sh" <<'RUN'
+source "$TARGET"
+if [[ -n "${FAKE_TTY:-}" ]]; then is_interactive() { return 0; }; fi
+printf '%b' "${FAKE_ANSWERS:-}" > "$HOME/answers"
+install_docker_linux < "$HOME/answers" >> "$LOG" 2>&1
+RUN
+    run_install_script_stubbed "$box/run.sh" "sudo apt-get apt-cache curl gpg dpkg lsb_release" ONLY_STUBS=1 \
+        TARGET="$SCRIPTS_DIR/install_libraries.sh" "$@"
+    rm -rf "$box"
+}
+
+test_install_docker_asks_and_checks_key() {
+    local desc="install_libraries.sh docker: removing containerd/runc and joining the docker group are asked on a tty and only printed when not interactive; Docker's apt key is written only when its fingerprint matches"
+    local out good=true
+    # (a stubbed command's log line starts a line, or follows the prompt
+    # "[y/N] "; the commands the step prints are indented or follow "run: ")
+    # not interactive: neither runs, both are printed; docker-ce still installs
+    out="$(run_docker_step)"
+    [[ "$out" != *$'\n'"sudo apt-get remove"* && "$out" != *$'\n'"sudo usermod"* && "$out" != *"[y/N]"* \
+        && "$out" == *"run by hand: sudo apt-get remove -y docker docker-engine docker.io containerd runc"* \
+        && "$out" == *"run by hand: sudo usermod -aG docker tester"* \
+        && "$out" == *"sudo apt-get install -y docker-ce"* && "$out" == *"exit=0" ]] || { good=false; echo "    non-interactive: $out"; }
+    # interactive, answered yes twice: both run
+    out="$(run_docker_step FAKE_TTY=1 FAKE_ANSWERS='y\ny\n')"
+    [[ "$out" == *"[y/N] sudo apt-get remove -y docker docker-engine docker.io containerd runc"$'\n'* \
+        && "$out" == *"[y/N] sudo usermod -aG docker tester"$'\n'* && "$out" == *"exit=0" ]] || { good=false; echo "    yes: $out"; }
+    # interactive, anything but yes (or no answer at all): neither runs
+    out="$(run_docker_step FAKE_TTY=1 FAKE_ANSWERS='n\n')"
+    [[ "$out" != *"[y/N] sudo"* && "$out" != *$'\n'"sudo apt-get remove"* && "$out" != *$'\n'"sudo usermod"* \
+        && "$out" == *"Skipped. To do it later, run: sudo usermod -aG docker tester"* && "$out" == *"exit=0" ]] || { good=false; echo "    no: $out"; }
+    # the key is checked with gpg before anything is written to the keyring
+    out="$(run_docker_step)"
+    [[ "$out" == *"gpg --batch --with-colons --show-keys "*"sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg"* ]] || { good=false; echo "    key check order: $out"; }
+    # a key with another fingerprint: the step stops, no keyring, no repo, no docker-ce
+    out="$(run_docker_step FAKE_GPG_FPR=0123456789ABCDEF0123456789ABCDEF01234567)"
+    [[ "$out" == *"fingerprint '0123456789ABCDEF0123456789ABCDEF01234567'"* && "$out" != *"--dearmor"* \
+        && "$out" != *"docker.list"* && "$out" != *"docker-ce"* && "$out" == *"exit=1" ]] || { good=false; echo "    wrong key: $out"; }
+    if $good; then ok "$desc"; else fail "$desc"; fi
+}
+
+test_sync_here_refuses_private_git_config() {
+    local desc="sync_here.sh: a host git config with user./credential./url./http./gpg./include./sendemail./github./lfs./remote. keys or core.sshCommand is not copied into the repo (keys named, values never printed, how to move them shown); the rest of the sync still runs; a clean one is copied"
+    local work good=true h repo out rc key name
+    work="$(mktemp -d)"
+    _sync_fake_linux "$work"
+    h="$work/home"; repo="$work/repo"
+    mkdir -p "$h/.config/git/hooks" "$repo"
+    cp -R "$SCRIPTS_DIR" "$repo/scripts"; cp -R "$SCRIPTS_DIR/../.config" "$repo/.config"
+    cp -R "$SCRIPTS_DIR/../.config/git/hooks/." "$h/.config/git/hooks/"
+    echo "# edited on host" >> "$h/.config/git/hooks/pre-push"
+    # key as set | key as git lists it (section and last part lower-cased)
+    for key in "user.email|user.email" "credential.helper|credential.helper" \
+        "url.git@github.com:.insteadOf|url.git@github.com:.insteadof" "http.extraHeader|http.extraheader" \
+        "gpg.program|gpg.program" "include.path|include.path" "includeIf.gitdir:~/work/.path|includeif.gitdir:~/work/.path" \
+        "sendemail.smtpPass|sendemail.smtppass" "github.user|github.user" "lfs.url|lfs.url" \
+        "remote.origin.url|remote.origin.url" "core.sshCommand|core.sshcommand"; do
+        name="${key#*|}"; key="${key%%|*}"
+        cp "$SCRIPTS_DIR/../.config/git/config" "$h/.config/git/config"
+        git config --file "$h/.config/git/config" "$key" "SECRET-VALUE"
+        out="$(env PATH="$work/bin:$PATH" HOME="$h" XDG_CONFIG_HOME="$work/cfg" SYNC_SKIP=claude bash "$repo/scripts/sync_here.sh" --yes 2>&1)"; rc=$?
+        cmp -s "$repo/.config/git/config" "$SCRIPTS_DIR/../.config/git/config" || { good=false; echo "    $key: copied into the repo"; }
+        [[ "$out" == *"Not copying $h/.config/git/config"* && "$out" == *$'\n'"     $name"$'\n'* && "$out" == *"~/.gitconfig"* ]] \
+            || { good=false; echo "    $key: not refused by name: $out"; }
+        [[ "$out" != *SECRET-VALUE* && "$rc" -ne 0 ]] || { good=false; echo "    $key: value printed or exit 0 (rc=$rc)"; }
+        grep -q '# edited on host' "$repo/.config/git/hooks/pre-push" || { good=false; echo "    $key: the rest of the git sync did not run"; }
+    done
+    # a config with only shared settings is copied as before
+    cp "$SCRIPTS_DIR/../.config/git/config" "$h/.config/git/config"
+    git config --file "$h/.config/git/config" pull.ff only
+    env PATH="$work/bin:$PATH" HOME="$h" XDG_CONFIG_HOME="$work/cfg" SYNC_SKIP=claude bash "$repo/scripts/sync_here.sh" --yes >/dev/null 2>&1
+    [[ "$(git config --file "$repo/.config/git/config" pull.ff)" == only ]] || { good=false; echo "    clean config not copied"; }
+    rm -rf "$work"
     if $good; then ok "$desc"; else fail "$desc"; fi
 }
 
@@ -2150,6 +2468,14 @@ test_install_win32yank_verifies_checksum
 test_install_zsh_tools_installs_delta
 test_install_zsh_tools_installs_gitleaks
 test_install_gitleaks_release_verifies_checksum
+test_release_installers_pinned_and_checked
+test_pins_file_format
+test_cargo_installs_locked_and_pinned
+test_install_tpm_pinned_commit
+test_install_continuum_pinned_commit
+test_install_libraries_neovim_restores_lockfile
+test_install_docker_asks_and_checks_key
+test_sync_here_refuses_private_git_config
 test_local_settings_lib
 test_sync_skip
 test_sync_clears_stale_caches

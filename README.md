@@ -65,15 +65,15 @@ cd ~/dot_files
 ./scripts/sync_to_host.sh
 ```
 
-`install_zsh_tools.sh` runs first and needs only bash. It installs zsh, git and curl; delta, the pager the shared git config uses (from cargo where apt has none, as on Ubuntu 22.04 and Debian 12); gitleaks, which the global git hooks need (from Homebrew, or else the pinned release checked against its sha256, into `~/.local/bin`); the CLI tools the zsh config uses (fzf, fd, ripgrep, bat, eza, zoxide); and starship and sheldon (plus its plugins). It uses Homebrew on macOS and apt on Debian/Ubuntu, with curl/cargo installers for starship and sheldon where apt is used; those go into `~/.local/bin`, so no sudo is needed for them. Linux does not need Homebrew: one that is installed next to apt is not used, and the zsh config does not put it on `PATH` (on a distro without apt, a Homebrew already on `PATH` is used). Re-running skips anything already installed.
+`install_zsh_tools.sh` runs first and needs only bash. It installs zsh, git and curl; delta, the pager the shared git config uses (from cargo where apt has none, as on Ubuntu 22.04 and Debian 12); gitleaks, which the global git hooks need (from Homebrew, or else the pinned release checked against its sha256, into `~/.local/bin`); the CLI tools the zsh config uses (fzf, fd, ripgrep, bat, eza, zoxide); and starship and sheldon (plus its plugins). It uses Homebrew on macOS and apt on Debian/Ubuntu. Where apt is used, starship and sheldon come from their pinned release (sheldon from `cargo install --locked` of the pinned version when cargo is there): the asset is checked against its sha256 in `scripts/lib/pins.sh` and goes into `~/.local/bin`, so no sudo is needed and no downloaded script is piped into a shell. Linux does not need Homebrew: one that is installed next to apt is not used, and the zsh config does not put it on `PATH` (on a distro without apt, a Homebrew already on `PATH` is used). Re-running skips anything already installed.
 
-zsh, fzf, sheldon and gitleaks have a minimum version, set in one place: `scripts/lib/min_versions.sh` (each with the reason for it). The script upgrades an older one, first through the package manager and then, for fzf, sheldon and gitleaks, with the project's own installer into `~/.local/bin`, so an old distro package is not a blocker and no sudo is needed for that step. The script looks commands up in the same order as the zsh config (Homebrew, `~/.cargo/bin`, `~/.local/bin`, then the rest of `PATH`), so the version it checks is that of the binary zsh will run. An fzf below the minimum has no `fzf --zsh`; the zsh config refuses to half-use it (the fzf key bindings stay off and every new shell says to update).
+zsh, fzf, sheldon and gitleaks have a minimum version, set in one place: `scripts/lib/min_versions.sh` (each with the reason for it). The script upgrades an older one, first through the package manager and then, for fzf, sheldon and gitleaks, with the pinned, checksum-checked release (cargo for sheldon when there is one) into `~/.local/bin`, so an old distro package is not a blocker and no sudo is needed for that step. The script looks commands up in the same order as the zsh config (Homebrew, `~/.cargo/bin`, `~/.local/bin`, then the rest of `PATH`), so the version it checks is that of the binary zsh will run. An fzf below the minimum has no `fzf --zsh`; the zsh config refuses to half-use it (the fzf key bindings stay off and every new shell says to update).
 
 A step that fails (no sudo rights, a blocked download, a package this distro doesn't have) is a warning, not an abort: the remaining steps still run, the warnings are listed at the end, and the exit status is non-zero only when zsh itself is missing or a tool is still older than its minimum. The zsh config checks each tool with `command -v`, so it starts without the optional ones. Because this runs before `sync_to_host.sh`, sheldon's plugins are installed from the repo's own `plugins.toml` when the machine has none yet.
 
 Per-machine choices for the install and sync scripts go in one untracked file, `~/.config/dot_files/install.local.sh` (see [Using this on a work machine](https://github.com/yusukensanta/dot_files#using-this-on-a-work-machine)).
 
-`install_libraries.sh` supports Ubuntu/Debian (apt) and macOS (Homebrew), installing the rest in steps: `packages` (tmux, neovim, ...), `macos` (GNU tools and Alacritty, macOS only), `fonts` (the fonts of the Alacritty presets, only those missing and only where Alacritty runs, see [alacritty/README.md](alacritty/README.md)), `mise` (with several language runtimes; with Rust it also makes mise follow a project's `rust-toolchain.toml` and adds rust-analyzer + rust-src to the toolchain, see [Neovim: languages](https://github.com/yusukensanta/dot_files#neovim-languages)), `tpm`, `docker`, `cargo` (a few Rust tools) and `neovim` (its plugins). A step that fails does not stop the others; the failed steps are listed at the end and the exit status is non-zero.
+`install_libraries.sh` supports Ubuntu/Debian (apt) and macOS (Homebrew), installing the rest in steps: `packages` (tmux, neovim, ...), `macos` (GNU tools and Alacritty, macOS only), `fonts` (the fonts of the Alacritty presets, only those missing and only where Alacritty runs, see [alacritty/README.md](alacritty/README.md)), `mise` (with several language runtimes; with Rust it also makes mise follow a project's `rust-toolchain.toml` and adds rust-analyzer + rust-src to the toolchain, see [Neovim: languages](https://github.com/yusukensanta/dot_files#neovim-languages)), `tpm` (tpm and tmux-continuum, at the commits pinned in `scripts/lib/pins.sh`), `docker`, `cargo` (a few Rust tools, built `--locked`) and `neovim` (its plugins, restored to the commits in `lazy-lock.json`, which is left unchanged; nothing to do before `sync_to_host.sh` has put the config in place). On Linux mise is the pinned release, checked against its sha256, in `~/.local/bin`. Homebrew itself is installed with its own upstream installer script, unpinned (accepted risk). A step that fails does not stop the others; the failed steps are listed at the end and the exit status is non-zero.
 
 ## Alacritty font
 
@@ -198,7 +198,10 @@ DOTFILES_ABBRS=(gs 'git status -sb')   # or start over with your own
 
 **Git identity.** `sync_to_host.sh` writes only `~/.config/git/` (`config`,
 `ignore`, `hooks/`) and never touches `~/.gitconfig`. Put identity, signing, and credential helpers in
-`~/.gitconfig`; to split work and personal by directory:
+`~/.gitconfig`. `sync_here.sh` refuses to copy a `~/.config/git/config` that has
+any `user.`, `credential.`, `url.`, `http.`, `gpg.`, `sendemail.`, `github.`,
+`lfs.`, `remote.` or `include`/`includeIf` key, or `core.sshCommand` (it names the keys, never their values, and syncs the rest). To split
+work and personal by directory:
 
 ```gitconfig
 [user]
@@ -254,8 +257,10 @@ a different minimum for this machine, e.g. `MIN_VERSION_zsh=5.9`. A value given 
 `DOTFILES_INSTALL_LOCAL=<path>` points at a different file.
 
 `install_libraries.sh` reads the same file. It needs sudo on Linux, and two
-of its steps are worth a thought on a managed machine: `docker` adds you to
-the `docker` group (as good as root on that machine) and, on macOS, installs
+of its steps are worth a thought on a managed machine: `docker` offers to add
+you to the `docker` group (as good as root on that machine; asked on a
+terminal, only printed otherwise, as is removing the distro's
+containerd/runc), checks Docker's apt key fingerprint, and, on macOS, installs
 Docker Desktop, whose license terms cover use at a company; `mise` installs
 language runtimes globally. To leave steps out or pick the runtimes:
 

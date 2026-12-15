@@ -13,8 +13,12 @@
 #
 # zsh, fzf, sheldon and gitleaks have a minimum version (scripts/lib/min_versions.sh,
 # the one place to change them). An older one is upgraded: through the
-# package manager first, then from the project's own installer into
-# ~/.local/bin, which needs no sudo.
+# package manager first, then from the project's pinned release (cargo for
+# sheldon when there is one) into ~/.local/bin, which needs no sudo.
+#
+# Nothing here pipes a downloaded script into a shell: starship, sheldon,
+# fzf and gitleaks come from release assets pinned in scripts/lib/pins.sh
+# and are installed only when their sha256 matches.
 #
 # A step that fails (no sudo, blocked download, package missing from this
 # distro) is recorded and the script carries on; the warnings are listed at
@@ -38,6 +42,10 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO_DIR/scripts/lib/min_versions.sh"
 # shellcheck source=lib/local_settings.sh
 source "$REPO_DIR/scripts/lib/local_settings.sh"
+# shellcheck source=lib/pins.sh
+source "$REPO_DIR/scripts/lib/pins.sh"
+# shellcheck source=lib/release.sh
+source "$REPO_DIR/scripts/lib/release.sh"
 
 # Look commands up in the order the zsh config will (00-env.zsh): Homebrew's
 # bin, then ~/.cargo/bin, then ~/.local/bin, then whatever was inherited.
@@ -167,7 +175,7 @@ install_git_pager() {
     have delta && return 0
     if have cargo; then
         echo "   Building delta with cargo..."
-        cargo install git-delta || warn "could not install delta with cargo"
+        cargo install --locked git-delta || warn "could not install delta with cargo"
     else
         warn "delta not installed: \`git add -p\` fails until it is (install_libraries.sh installs it with cargo)"
     fi
@@ -175,56 +183,19 @@ install_git_pager() {
 
 # gitleaks is what the global pre-commit/pre-push hooks run; they refuse to
 # commit or push without it. Homebrew where that is the package manager;
-# elsewhere the pinned release binary, checked against its sha256, goes into
+# elsewhere the pinned release binary (GITLEAKS_VERSION and its checksums
+# in scripts/lib/pins.sh), checked against its sha256, goes into
 # ~/.local/bin (no sudo; apt's package can predate the `git` subcommand the
-# hooks use). To bump it, change the version and all four checksums (from
-# the release's gitleaks_<version>_checksums.txt).
-GITLEAKS_VERSION=8.30.1
-gitleaks_sha256_for() {
-    case "$1" in
-        linux_x64) echo 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
-        linux_arm64) echo e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
-        darwin_x64) echo dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 ;;
-        darwin_arm64) echo b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
-    esac
-}
-
-sha256_of() {
-    if have sha256sum; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
-}
-
+# hooks use).
 install_gitleaks_release() {
-    local os arch platform want got work status=0
-    case "$OS_NAME" in
-        Linux) os=linux ;;
-        Darwin) os=darwin ;;
-        *) echo "   no gitleaks release for $OS_NAME" >&2; return 1 ;;
-    esac
-    case "$(uname -m)" in
-        x86_64|amd64) arch=x64 ;;
-        aarch64|arm64) arch=arm64 ;;
-        *) echo "   no gitleaks release for $(uname -m)" >&2; return 1 ;;
-    esac
-    platform="${os}_${arch}"
-    want="$(gitleaks_sha256_for "$platform")"
-    work="$(mktemp -d)"
-    if ! curl -fsSL -o "$work/gitleaks.tar.gz" \
-        "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${platform}.tar.gz"; then
-        rm -rf "$work"
+    local platform
+    if ! platform="$(release_platform)"; then
+        echo "   no gitleaks release for $(uname -s) $(uname -m)" >&2
         return 1
     fi
-    got="$(sha256_of "$work/gitleaks.tar.gz")"
-    if [[ "$got" != "$want" ]]; then
-        echo "   gitleaks checksum mismatch (expected $want, got $got); not installed" >&2
-        status=1
-    elif tar -xzf "$work/gitleaks.tar.gz" -C "$work" gitleaks; then
-        mkdir -p "$HOME/.local/bin"
-        mv -f "$work/gitleaks" "$HOME/.local/bin/gitleaks" && chmod 755 "$HOME/.local/bin/gitleaks" || status=1
-    else
-        status=1
-    fi
-    rm -rf "$work"
-    return "$status"
+    install_release_binary gitleaks \
+        "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${platform}.tar.gz" \
+        "$(gitleaks_sha256_for "$platform")" gitleaks
 }
 
 install_secret_scanner() {
@@ -260,45 +231,61 @@ install_tool() {
     fi
 }
 
-# Into ~/.local/bin with -y: the installer's defaults (/usr/local/bin, a
-# confirmation read from /dev/tty) need sudo and a terminal, which a
-# managed work machine or an unattended run doesn't have.
-install_starship_via_curl() {
-    mkdir -p "$HOME/.local/bin"
-    curl -fsS https://starship.rs/install.sh | sh -s -- -y -b "$HOME/.local/bin"
+# The pinned starship release (scripts/lib/pins.sh) into ~/.local/bin: no
+# sudo and no prompt, so it works on a managed machine and unattended.
+install_starship_release() {
+    local platform
+    if ! platform="$(release_platform)"; then
+        echo "   no starship release for $(uname -s) $(uname -m)" >&2
+        return 1
+    fi
+    install_release_binary starship \
+        "https://github.com/starship/starship/releases/download/v${STARSHIP_VERSION}/starship-$(rust_target_for "$platform").tar.gz" \
+        "$(starship_sha256_for "$platform")" starship
 }
 
-# cargo when available, else the project's prebuilt-binary installer into
-# ~/.local/bin (so a machine with no Rust toolchain still gets sheldon).
-# Both install the latest release, and replace an older sheldon when this
-# is used as an upgrade (--force: overwrite the existing binary).
-install_sheldon_via_cargo_or_curl() {
+# The pinned sheldon release into ~/.local/bin. Upstream has no Intel macOS
+# build; there Homebrew (or cargo) is the way.
+install_sheldon_release() {
+    local platform
+    if ! platform="$(release_platform)"; then
+        echo "   no sheldon release for $(uname -s) $(uname -m)" >&2
+        return 1
+    fi
+    install_release_binary sheldon \
+        "https://github.com/rossmacarthur/sheldon/releases/download/${SHELDON_VERSION}/sheldon-${SHELDON_VERSION}-$(rust_target_for "$platform").tar.gz" \
+        "$(sheldon_sha256_for "$platform")" sheldon
+}
+
+# cargo when available (the pinned version, built against its own
+# Cargo.lock), else the pinned prebuilt binary, so a machine with no Rust
+# toolchain still gets sheldon. Either one replaces an older sheldon when
+# this is used as an upgrade.
+install_sheldon_via_cargo_or_release() {
     if have cargo; then
-        cargo install sheldon
+        cargo install --locked "sheldon@${SHELDON_VERSION}"
     else
-        mkdir -p "$HOME/.local/bin"
-        curl --proto '=https' -fLsS https://rossmacarthur.github.io/install/crate.sh \
-            | bash -s -- --repo rossmacarthur/sheldon --to "$HOME/.local/bin" --force
+        install_sheldon_release
     fi
 }
 
-# fzf's own install method (https://github.com/junegunn/fzf#using-git): a
-# checkout in ~/.fzf whose install script downloads the matching release
-# binary into ~/.fzf/bin. --bin: the binary only, no edits to shell rc
-# files. Linked into ~/.local/bin, which is ahead of /usr/bin on PATH (here
-# and in 00-env.zsh), so it wins over an older distro package without
-# needing sudo. It does not win over a fzf from Homebrew on macOS, which is
-# ahead of ~/.local/bin; there `brew upgrade` is what has to work.
-install_fzf_from_upstream() {
-    local dir="$HOME/.fzf"
-    if [[ -d "$dir/.git" ]]; then
-        git -C "$dir" pull --ff-only || return 1
-    else
-        git clone --depth 1 https://github.com/junegunn/fzf.git "$dir" || return 1
+# The pinned fzf release binary into ~/.local/bin, which is ahead of
+# /usr/bin on PATH (here and in 00-env.zsh), so it wins over an older distro
+# package without needing sudo. It replaces the ~/.local/bin/fzf link an
+# earlier version of this script made into a ~/.fzf checkout (that checkout
+# is left alone; delete it by hand). It does not win over a fzf from
+# Homebrew on macOS, which is ahead of ~/.local/bin; there `brew upgrade`
+# is what has to work.
+install_fzf_release() {
+    local platform
+    if ! platform="$(release_platform)"; then
+        echo "   no fzf release for $(uname -s) $(uname -m)" >&2
+        return 1
     fi
-    "$dir/install" --bin || return 1
-    mkdir -p "$HOME/.local/bin"
-    ln -sf "$dir/bin/fzf" "$HOME/.local/bin/fzf"
+    # fzf names its assets linux_amd64/darwin_amd64, not x64.
+    install_release_binary fzf \
+        "https://github.com/junegunn/fzf/releases/download/v${FZF_VERSION}/fzf-${FZF_VERSION}-${platform/_x64/_amd64}.tar.gz" \
+        "$(fzf_sha256_for "$platform")" fzf
 }
 
 # upgrade_pkg BREW_PKG APT_PKG: upgrades through the package manager in
@@ -329,14 +316,14 @@ upgrade_tool() {
         fzf)
             upgrade_pkg fzf fzf || true
             hash -r
-            meets_min fzf || install_fzf_from_upstream
+            meets_min fzf || install_fzf_release
             ;;
         sheldon)
             if uses_brew; then
                 brew upgrade sheldon || brew install sheldon || true
                 hash -r
             fi
-            meets_min sheldon || install_sheldon_via_cargo_or_curl
+            meets_min sheldon || install_sheldon_via_cargo_or_release
             ;;
         gitleaks)
             if uses_brew; then
@@ -463,9 +450,9 @@ main() {
     install_git_pager
     install_secret_scanner
     install_runtime_tools
-    install_tool starship "starship prompt" curl install_starship_via_curl
+    install_tool starship "starship prompt" release install_starship_release
     setup_starship_config
-    install_tool sheldon "sheldon plugin manager" cargo/curl install_sheldon_via_cargo_or_curl
+    install_tool sheldon "sheldon plugin manager" cargo/release install_sheldon_via_cargo_or_release
     enforce_min_versions
     install_sheldon_plugins
     run_local_extras
