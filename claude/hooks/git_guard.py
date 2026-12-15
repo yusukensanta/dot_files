@@ -22,7 +22,8 @@ from typing import NamedTuple, TextIO
 SHELLS = {"sh", "bash", "zsh", "dash"}
 KEYWORDS = {"if", "then", "else", "elif", "fi", "while", "until", "do", "done", "!", "{", "}"}
 WRAPPERS = {"env", "command", "builtin", "nohup", "time", "timeout", "sudo", "nice",
-            "stdbuf", "setsid", "exec", "xargs", "coproc", "find"}
+            "stdbuf", "setsid", "exec", "xargs", "coproc", "find",
+            "doas", "chrt", "ionice", "taskset"}
 RISKY_PUSH_FLAGS = ("force", "force-with-lease", "delete", "prune", "tags", "follow-tags",
                     "all", "branches", "mirror")
 AUTO_MERGE_OPTIONS = ("merge_request.auto_merge", "merge_request.merge_when_pipeline_succeeds")
@@ -818,6 +819,62 @@ JUDGES = {"gh": judge_gh, "glab": judge_glab, "az": judge_az}
 
 # --- walking the command ------------------------------------------------------
 
+# Wrappers that run their command in this shell, so a `cd` or `export` after them counts.
+SHELL_WRAPPERS = {"builtin", "command", "time"}
+MOVERS = {"cd", "pushd", "popd"}
+DECLARERS = {"export", "declare", "typeset", "local", "readonly", "unset"}
+# What a wrapper may run, so its options are skipped up to the first of these.
+RUNS = SHELLS | TOOLS | WRAPPERS | {"eval"}
+# Git variables that leave the repository, its config and the refs it pushes alone.
+GIT_HARMLESS = re.compile(
+    r"^GIT_(EDITOR|SEQUENCE_EDITOR|PAGER|TERMINAL_PROMPT|ASKPASS|SSH|SSH_COMMAND|SSH_VARIANT|"
+    r"OPTIONAL_LOCKS|PROGRESS_DELAY|MERGE_AUTOEDIT|MERGE_VERBOSITY|FLUSH|CURL_VERBOSE|"
+    r"LFS_SKIP_SMUDGE|ADVICE|TRACE\w*|AUTHOR_\w+|COMMITTER_\w+)$")
+# How `env` and `sudo` read their options: "dir" moves the command, "away" moves it
+# somewhere unknown, "shell" runs the words through a shell ("login": in another directory),
+# "split" is `env -S`; "dir", "away=", "split", "unset" and "value" take an argument.
+TAKES_VALUE = {"dir", "away=", "split", "unset", "value"}
+ENV_SHORT = {"C": "dir", "S": "split", "u": "unset", "a": "value"}
+ENV_LONG = {"chdir": "dir", "split-string": "split", "unset": "unset", "argv0": "value",
+            "ignore-environment": "flag", "null": "flag", "debug": "flag",
+            "default-signal": "flag", "ignore-signal": "flag", "block-signal": "flag",
+            "list-signal-handling": "flag", "help": "flag", "version": "flag"}
+SUDO_SHORT = {"D": "dir", "R": "away=", "i": "login", "s": "shell", "h": "optional",
+              **{letter: "value" for letter in "aCcgprTtUu"}}
+SUDO_LONG = {"chdir": "dir", "chroot": "away=", "login": "login", "shell": "shell",
+             **{name: "value" for name in (
+                 "auth-type", "close-from", "group", "login-class", "prompt", "role", "type",
+                 "command-timeout", "other-user", "user")},
+             **{name: "flag" for name in (
+                 "askpass", "background", "bell", "preserve-env", "edit", "set-home", "help",
+                 "host", "remove-timestamp", "reset-timestamp", "list", "non-interactive",
+                 "preserve-groups", "stdin", "version", "validate")}}
+DOAS_SHORT = {"s": "shell", "u": "value", "C": "value"}
+# sudo and doas, which hand their command's words to a shell with -s or -i
+WRAPPER_OPTIONS = {"env": (ENV_SHORT, ENV_LONG), "sudo": (SUDO_SHORT, SUDO_LONG),
+                   "doas": (DOAS_SHORT, {})}
+FIND_ACTIONS = {"-exec": True, "-ok": True, "-execdir": False, "-okdir": False}
+
+
+def changes_git(word: str) -> bool:
+    """Whether setting or unsetting `word` (NAME or NAME=value) may point git elsewhere."""
+    name = word.split("=", 1)[0].rstrip("+")
+    return "$" in name or (name.startswith("GIT_") and not GIT_HARMLESS.match(name))
+
+
+def long_option(name: str, table: dict[str, str]) -> str:
+    """The kind of the long option `name` abbreviates; "?" when unknown or ambiguous."""
+    if name in table:
+        return table[name]
+    matches = [full for full in table if name and full.startswith(name)]
+    return table[matches[0]] if len(matches) == 1 else "?"
+
+
+def unknown_word() -> Word:
+    word = Word("$")
+    word.dynamic = True
+    return word
+
 
 class Shell:
     """What is known about the shell at one point of a command."""
@@ -829,21 +886,34 @@ class Shell:
         self.switched = switched if switched is not None else [False]
         # Shared with subshells: something earlier may have changed gh's environment or remotes.
         self.gh_context_changed = [False]
+        # Shared with subshells: something earlier may have pointed git at another repository
+        # or config (GIT_DIR, GIT_CONFIG_*, a sourced file, a function named git).
+        self.git_env_changed = [False]
 
     def child(self) -> Shell:
         child = Shell(self.cwd, self.config, self.switched, self.depth + 1)
         child.gh_context_changed = self.gh_context_changed
+        child.git_env_changed = self.git_env_changed
         return child
 
     def run(self, commands: list[Command]) -> list[Verdict]:
         if self.depth > 8:
             return [ask("command is nested too deeply to check")]
         found: list[Verdict] = []
-        for command in commands:
+        for position, command in enumerate(commands):
+            following = commands[position + 1] if position + 1 < len(commands) else None
+            if (len(command.words) == 1 and following is not None and not following.words
+                    and following.subshells == [[]]):
+                self.defines(command.words[0])  # `name() { ...; }`
             for subshell in command.subshells:
                 found += self.child().run(subshell)
             found += self.judge(command.words, command.alone)
         return found
+
+    def defines(self, name: str) -> None:
+        """A shell function named `name` is defined; one named like a tool replaces it."""
+        if os.path.basename(name.removesuffix("()")) in TOOLS | WRAPPERS | MOVERS:
+            self.git_env_changed[0] = self.gh_context_changed[0] = True
 
     def resolve(self, base: str | None, target: Word) -> str | None:
         if target.dynamic or target == "-":
@@ -859,32 +929,39 @@ class Shell:
         start = 0
         while start < len(words) and (words[start] in KEYWORDS or ASSIGNMENT.match(words[start])):
             start += 1
-        env = words[:start]
-        words = words[start:]
-        if words and os.path.basename(words[0]) in WRAPPERS:
-            known = SHELLS | TOOLS | {"eval"}
-            at = next((i for i, w in enumerate(words) if os.path.basename(w) in known), None)
-            if any(os.path.basename(w) in ENV_CHANGERS or w.dynamic for w in words[:at]):
-                self.gh_context_changed[0] = True  # `command export`, `builtin source`, `env $X`
-            if at is None:
-                return []
-            if any(os.path.basename(w) == "xargs" for w in words[:at]):
-                unknown = Word("$")  # more arguments arrive on standard input
-                unknown.dynamic = True
-                words = words + [unknown]
-            env, words = env + words[:at], words[at:]
+        env, words = words[:start], words[start:]
         if not words:
-            if any(w not in KEYWORDS for w in env):  # a bare assignment, exported or not
+            assigned = [w for w in env if w not in KEYWORDS]
+            if assigned:  # a bare assignment, exported or not
                 self.gh_context_changed[0] = True
+            if any(changes_git(w) for w in assigned):
+                self.git_env_changed[0] = True
             return []
+        return self.judge_command(words, env, self.cwd, alone, True)
+
+    def judge_command(self, words: list[Word], env: list[Word], directory: str | None,
+                      alone: bool, here: bool | None) -> list[Verdict]:
+        """Judge `words`, run in `directory`; `here`: in this shell (None: may be either)."""
         name, args = os.path.basename(words[0]), words[1:]
+        if name in WRAPPERS:
+            return self.unwrap(words, env, directory, alone, here)
+        if name == "function" and args:
+            self.defines(args[0])
         # A `gh pr merge` checks its own words; a dynamic word elsewhere may hide `remote`.
         hides = any(a.dynamic for a in args) and subcommand(args)[:2] != ["pr", "merge"]
         if name in ENV_CHANGERS or words[0].dynamic or (name in ("git", "gh") and hides) or (
             name == "git" and {"remote", "config"} & set(args)
         ) or (name == "gh" and "set-default" in args):
             self.gh_context_changed[0] = True
-        if name in ("cd", "pushd", "popd") and not alone:
+        if (name in ("source", ".") or (words[0].dynamic and "/" not in words[0])
+                or (name in DECLARERS and any(changes_git(a) for a in args))
+                or (name == "alias" and any("=" in a for a in args))
+                or (name == "set" and any(a.dynamic or a == "keyword" or re.match(r"^[-+]\w*k", a)
+                                          for a in args))):  # `set -k` reads later assignments
+            self.git_env_changed[0] = True
+        if name in MOVERS and here is False:
+            return []  # an external `cd` (`env cd x`) moves only itself
+        if name in MOVERS and (not alone or here is None):
             self.cwd = None  # bash runs it in a subshell, zsh runs a pipeline's last part here
         elif name in ("cd", "pushd"):
             targets = [a for a in args if a == "-" or not a.startswith("-")]
@@ -894,12 +971,22 @@ class Shell:
         elif name in SHELLS:
             for position, arg in enumerate(args[:-1]):
                 if re.match(r"^-[a-z]*c$", arg):
-                    return self.child().run(parse(args[position + 1]))
+                    shell = self.child()
+                    shell.cwd = directory
+                    return shell.run(parse(args[position + 1]))
         elif name == "eval":
-            return self.child().run(parse(" ".join(args)))
+            shell = self.child()
+            shell.cwd = directory
+            found = shell.run(parse(" ".join(args)))
+            if here and alone:
+                self.cwd = shell.cwd  # `eval 'cd x'` moves this shell
+            elif here is None and shell.cwd != directory:
+                self.cwd = None
+            return found
         elif name == "git":
-            hidden = any(w.startswith(("GIT_DIR=", "GIT_WORK_TREE=")) for w in env)
-            return self.judge_git(args, None if hidden else self.cwd)
+            hidden = self.git_env_changed[0] or any(
+                ASSIGNMENT.match(w) and changes_git(w) for w in env)
+            return self.judge_git(args, None if hidden else directory)
         elif name in JUDGES:
             if "checkout" in args and ("pr" in args or "mr" in args):
                 self.switched[0] = True
@@ -908,6 +995,102 @@ class Shell:
                 return []
             return [verdict] if verdict else []
         return []
+
+    def unwrap(self, words: list[Word], env: list[Word], directory: str | None,
+               alone: bool, here: bool | None) -> list[Verdict]:
+        """Judge the command a wrapper (`env`, `sudo`, `timeout`, ...) runs, where it runs it."""
+        name, rest = os.path.basename(words[0]), list(words[1:])
+        env = env + [words[0]]
+        if words[0] not in SHELL_WRAPPERS:
+            here = False  # a program (`/usr/bin/command`) runs in a child process
+        elif words[0] == "time" and here:
+            here = None  # bash's keyword, or /usr/bin/time when written `\time`: unknown
+        if name == "find":
+            return self.find_actions(rest, env, directory, alone)
+        if name == "command" and rest and re.match(r"^-[pvV]*[vV]", rest[0]):
+            return []  # `command -v` only looks the name up
+        if name in WRAPPER_OPTIONS:
+            rest, directory, through_shell = self.options(rest, *WRAPPER_OPTIONS[name], directory)
+            words_start = next((i for i, w in enumerate(rest) if not ASSIGNMENT.match(w)), None)
+            if through_shell and words_start is not None:
+                # `sudo -s 'git push'`: the words are joined and run by a shell
+                shell = self.child()
+                shell.cwd = directory
+                assigned = [w for w in env if ASSIGNMENT.match(w)]
+                return shell.run(parse(" ".join(assigned + rest)))
+            lead = rest[words_start] if words_start is not None else ""
+            if re.search(r"\s", lead) and MENTIONS_TOOL.search(lead):
+                return [ask(f"cannot tell what {name} runs")]  # `sudo 'git push'`
+        runs = RUNS | MOVERS | ENV_CHANGERS if here is not False else RUNS
+        at = next((i for i, w in enumerate(rest) if os.path.basename(w) in runs), None)
+        prefix = rest if at is None else rest[:at]
+        if any(os.path.basename(w) in ENV_CHANGERS or w.dynamic for w in prefix):
+            self.gh_context_changed[0] = True  # `env $X`, `env 'GH_R'EPO=x`
+        if at is None:
+            return []
+        if name in WRAPPER_OPTIONS and any(w.dynamic for w in prefix):
+            directory = None  # may be an assignment such as GIT_DIR=
+        command = rest[at:]
+        if name == "xargs":
+            command = command + [unknown_word()]  # more arguments arrive on standard input
+        return self.judge_command(command, env + prefix, directory, alone, here)
+
+    def options(self, rest: list[Word], short: dict[str, str], long: dict[str, str],
+                directory: str | None) -> tuple[list[Word], str | None, bool]:
+        """Read `env`'s, `sudo`'s or `doas`'s options.
+
+        Returns what follows them, where the command runs and whether a shell runs it.
+        """
+        through_shell = False
+        while rest and rest[0].startswith("-") and rest[0] != "-":
+            arg = rest.pop(0)
+            if arg == "--":
+                break
+            if arg.dynamic:
+                directory = None  # `-$X` may be any option
+            found: list[tuple[str, Word]] = []
+            if arg.startswith("--"):
+                name, equals, _ = arg[2:].partition("=")
+                kind = long_option(name, long)
+                if kind in TAKES_VALUE and not equals:
+                    found.append((kind, rest.pop(0) if rest else Word("")))
+                else:
+                    found.append((kind, suffix(arg, 3 + len(name))))
+            else:
+                for position, letter in enumerate(arg[1:], start=1):
+                    kind = short.get(letter, "flag")
+                    if kind in TAKES_VALUE or kind == "optional":
+                        tail = suffix(arg, position + 1)
+                        if not tail and kind != "optional":
+                            tail = rest.pop(0) if rest else Word("")
+                        found.append((kind, tail))
+                        break
+                    found.append((kind, Word("")))
+            for kind, value in found:
+                if kind == "dir":
+                    directory = self.resolve(directory, value)
+                if kind in ("shell", "login"):
+                    through_shell = True
+                if kind in ("login", "away=", "?") or (kind == "unset" and changes_git(value)):
+                    directory = None
+                elif kind == "split":  # `env -S 'words'` splits them into more arguments
+                    rest = [w for command in parse(value) for w in command.words] + rest
+        return rest, directory, through_shell
+
+    def find_actions(self, args: list[Word], env: list[Word], directory: str | None,
+                     alone: bool) -> list[Verdict]:
+        """Judge each command `find` runs; `-execdir` runs it in directories found."""
+        found: list[Verdict] = []
+        for at, word in enumerate(args):
+            if word not in FIND_ACTIONS or at + 1 >= len(args):
+                continue
+            end = next((i for i in range(at + 1, len(args)) if args[i] in (";", "+")), len(args))
+            command = [unknown_word() if "{}" in w else w for w in args[at + 1:end]]
+            if command:
+                found += self.judge_command(command, env + args[:at + 1],
+                                            directory if FIND_ACTIONS[word] else None,
+                                            alone, False)
+        return found
 
     def merge_allowed(self, args: list[Word], env: list[Word]) -> bool:
         """Whether this `gh pr merge` acts only on a repo in merge_allowed_repos.
