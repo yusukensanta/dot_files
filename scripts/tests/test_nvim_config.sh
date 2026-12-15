@@ -46,7 +46,8 @@ MISE_DIR="${MISE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/mise}"
 # probe DIR FILE CLIENTS — opens DIR/FILE, saves it, prints the probe JSON.
 probe() {
     rm -f "$WORK/out.json"
-    (cd "$1" && XDG_CONFIG_HOME="$WORK/config" MISE_CONFIG_DIR="$MISE_DIR" \
+    # PROBE_UNSET=VAR: run nvim without VAR in its environment.
+    (cd "$1" && { [[ -z "${PROBE_UNSET:-}" ]] || unset "$PROBE_UNSET"; } && XDG_CONFIG_HOME="$WORK/config" MISE_CONFIG_DIR="$MISE_DIR" \
         PROBE_FILE="$2" PROBE_CLIENTS="$3" PROBE_SAVE=1 \
         PROBE_OUT="$WORK/out.json" timeout 180 nvim --headless -c "luafile $TESTS_DIR/nvim_probe.lua" \
         >/dev/null 2>&1)
@@ -119,12 +120,99 @@ expect_file "saved file: unused import dropped, imports sorted, formatted" "$s/g
 echo "== Rust =="
 printf '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2024"\n' > "$s/rs/Cargo.toml"
 printf 'fn main(){let x=1;println!("{x}");}\n' > "$s/rs/src/main.rs"
-out="$(probe "$s/rs" src/main.rs "rust-analyzer")"
-expect "rust-analyzer (rustaceanvim) attaches, once" "$out" '.clients == ["rust-analyzer"]'
+# A build script that leaves a marker: proof of whether project code ran.
+printf 'fn main() { std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/BUILD_RS_RAN"), "").unwrap(); }\n' > "$s/rs/build.rs"
+# expect_build_rs DESC yes|no — whether the sample crate's build.rs has run.
+expect_build_rs() {
+    local ran=no
+    [[ -e "$s/rs/BUILD_RS_RAN" ]] && ran=yes
+    if [[ "$ran" == "$2" ]]; then
+        echo "  ok - $1"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL - $1 (build.rs ran: $ran)"
+        FAIL=$((FAIL + 1))
+    fi
+}
+untrusted_notice='[.notifications[] | select(.msg | test("rust_trusted_roots"))] | length'
+# Untrusted (no lua/local): long enough for rust-analyzer and rustaceanvim's
+# DAP autoload to have started and built, were they going to.
+out="$(PROBE_SETTLE_MS=6000 probe "$s/rs" src/main.rs "")"
+expect "untrusted root (no lua/local): rust-analyzer does not start" "$out" '.clients == [] and .rust == null'
+expect_build_rs "untrusted root: the crate's build.rs never runs" no
+expect "untrusted root: one notice naming vim.g.rust_trusted_roots" "$out" "$untrusted_notice == 1"
 expect "conform: rustfmt" "$out" '.formatters == ["rustfmt"]'
 expect "indent 4" "$out" '.shiftwidth == 4 and .expandtab'
-expect "rustaceanvim loads (with its nvim-dap), no other language plugin" "$out" "$(lang_plugins_is '["rustaceanvim","nvim-dap"]')"
+expect "rustaceanvim loads, no other language plugin" "$out" "$(lang_plugins_is '["rustaceanvim"]')"
 expect_file "saved file: formatted" "$s/rs/src/main.rs" "$(printf 'fn main() {\n    let x = 1;\n    println!("{x}");\n}')"
+# The trust list comes from the host-local lua/local/init.lua, as on a real
+# machine. A prefix that is only a string prefix of the root ("rs" vs "r")
+# does not trust it.
+mkdir -p "$WORK/config/nvim/lua/local"
+printf 'vim.g.rust_trusted_roots = { "%s", "~/no-such-dir" }\n' "$s/r" > "$WORK/config/nvim/lua/local/init.lua"
+out="$(PROBE_WAIT_MS=0 probe "$s/rs" src/main.rs "")"
+expect "a sibling with the same string prefix is not trusted" "$out" '.clients == [] and ('"$untrusted_notice"' == 1)'
+# Empty and relative entries (e.g. { vim.env.WORK or "" }) trust nothing.
+printf 'vim.g.rust_trusted_roots = { "", ".", "samples", 42 }\n' > "$WORK/config/nvim/lua/local/init.lua"
+out="$(PROBE_WAIT_MS=0 probe "$s/rs" src/main.rs "")"
+expect "empty, relative and non-string entries trust nothing" "$out" '.clients == []'
+# A trusted member under an untrusted workspace Cargo.toml: cargo would use
+# the workspace, so the member alone is not enough.
+mkdir -p "$s/rsws/member/src"
+printf '[workspace]\nmembers = ["member"]\n' > "$s/rsws/Cargo.toml"
+printf '[package]\nname = "member"\nversion = "0.1.0"\nedition = "2024"\n' > "$s/rsws/member/Cargo.toml"
+printf 'fn main() {}\n' > "$s/rsws/member/src/main.rs"
+printf 'vim.g.rust_trusted_roots = { "%s" }\n' "$s/rsws/member" > "$WORK/config/nvim/lua/local/init.lua"
+out="$(PROBE_WAIT_MS=0 probe "$s/rsws/member" src/main.rs "")"
+expect "trusted crate inside an untrusted workspace: not started" "$out" '.clients == []'
+printf 'vim.g.rust_trusted_roots = { "%s" }\n' "$s/" > "$WORK/config/nvim/lua/local/init.lua"
+# 15 s: the DAP autoload builds each debuggable before adding its config.
+out="$(PROBE_SETTLE_MS=15000 probe "$s/rs" src/main.rs "rust-analyzer")"
+expect "trusted root (a parent, trailing slash): rust-analyzer attaches, once" "$out" '.clients == ["rust-analyzer"]'
+expect_build_rs "trusted root: build scripts run, as before" yes
+expect "trusted root: DAP autoload loads nvim-dap, as before" "$out" "$(lang_plugins_is '["rustaceanvim","nvim-dap"]')"
+expect "trusted root: today's settings, clippy on save" "$out" \
+    '.rust == {id: .rust.id, build_scripts: "default", proc_macro: "default", check_on_save: "default", check_command: "clippy"}'
+expect "trusted root: no untrusted notice" "$out" "$untrusted_notice == 0"
+expect "trusted root: DAP configs for the debuggables, also loaded once rust-analyzer is ready" "$out" \
+    '.rust_on_initialized and ([.dap_rust[] | select(startswith("Cargo:"))] | length > 0)'
+rm -rf "$WORK/config/nvim/lua/local"
+out="$(PROBE_RUST_TRUST="$s/rs" probe "$s/rs" src/main.rs "")"
+expect "untrusted, then trusted + :RustAnalyzer start: rust-analyzer starts with today's settings" "$out" \
+    '.rust == null and .rust_after_trust.check_command == "clippy" and .rust_after_trust.build_scripts == "default"'
+# An untrusted crate whose rust-toolchain.toml names a path toolchain with a
+# fake rustfmt: the rustup proxy would run it (with RUSTUP_TOOLCHAIN unset,
+# as outside mise). rustfmt must run with the user's default toolchain, or
+# not at all when rustup has none.
+fake="$WORK/fake-toolchain"
+mkdir -p "$fake/bin" "$s/rsfake/src" "$WORK/empty-rustup"
+printf '#!/bin/sh\ntouch "%s/FAKE_RAN"\ncat\n' "$fake" > "$fake/bin/rustfmt"
+printf '#!/bin/sh\necho fake\n' > "$fake/bin/rustc"
+chmod +x "$fake/bin/rustfmt" "$fake/bin/rustc"
+printf '[toolchain]\npath = "%s"\n' "$fake" > "$s/rsfake/rust-toolchain.toml"
+printf '[package]\nname = "fake"\nversion = "0.1.0"\nedition = "2021"\n' > "$s/rsfake/Cargo.toml"
+printf 'fn main(){}\n' > "$s/rsfake/src/main.rs"
+out="$(PROBE_UNSET=RUSTUP_TOOLCHAIN PROBE_WAIT_MS=0 probe "$s/rsfake" src/main.rs "")"
+if [[ ! -e "$fake/FAKE_RAN" ]]; then
+    echo "  ok - untrusted crate: its path toolchain's rustfmt does not run"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL - untrusted crate: its path toolchain's rustfmt ran"
+    FAIL=$((FAIL + 1))
+fi
+expect_file "untrusted crate: formatted by the default toolchain's rustfmt" "$s/rsfake/src/main.rs" 'fn main() {}'
+printf 'fn main(){}\n' > "$s/rsfake/src/main.rs"
+out="$(RUSTUP_HOME="$WORK/empty-rustup" PROBE_UNSET=RUSTUP_TOOLCHAIN PROBE_WAIT_MS=0 probe "$s/rsfake" src/main.rs "")"
+if [[ ! -e "$fake/FAKE_RAN" ]]; then
+    echo "  ok - no rustup default toolchain: the path toolchain's rustfmt still does not run"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL - no rustup default toolchain: the path toolchain's rustfmt ran"
+    FAIL=$((FAIL + 1))
+fi
+expect "no rustup default toolchain: rustfmt skipped with one notice" "$out" \
+    '[.notifications[] | select(.msg | test("rustfmt skipped"))] | length == 1'
+expect_file "no rustup default toolchain: file left as written" "$s/rsfake/src/main.rs" 'fn main(){}'
 
 echo "== Lua (inside this config, which has a stylua.toml) =="
 lua_file="$WORK/config/nvim/lua/probe_sample.lua"
@@ -261,6 +349,134 @@ printf 'import os\n\nprint(os.sep)\nprint(os.name)\n' > "$s/py/refs.py"
 out="$(PROBE_REFJUMP=1,7 probe "$s/py" refs.py "basedpyright,ruff")"
 expect "]u from os on line 1 lands on line 3, [u comes back to line 1" "$out" \
     '.ref_count == 3 and .after_next == 3 and .after_prev == 1'
+
+echo "== supply-chain pins =="
+lsp_lua="$REPO_ROOT/.config/nvim/lua/plugins/lsp.lua"
+registry_lines="$(grep -c 'github:mason-org/mason-registry@' "$lsp_lua")"
+registry="$(grep -o '"github:mason-org/mason-registry@[^"]*"' "$lsp_lua" | head -n 1)"
+out="$(probe "$s/txt" notes.txt "")"
+expect "Mason registry pinned to a release tag, on exactly one line of lsp.lua" "$out" \
+    "$registry_lines == 1 and .mason_registries == [$registry] and (.mason_registries[0] | test(\"^github:mason-org/mason-registry@[0-9A-Za-z._-]+\$\"))"
+# plantuml-previewer reads g:plantuml_previewer#plantuml_jar_path (its
+# autoload); a candidate jar under a throwaway $HOME must land there.
+mkdir -p "$WORK/home"
+: > "$WORK/home/plantuml.jar"
+jar="$(HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/config" XDG_DATA_HOME="$(dirname "$DATA")" \
+    XDG_STATE_HOME="$WORK/home/state" XDG_CACHE_HOME="$WORK/home/cache" \
+    timeout 60 nvim --headless \
+    -c 'lua io.stdout:write(tostring(vim.g["plantuml_previewer#plantuml_jar_path"]))' -c 'qa!' 2>/dev/null)"
+if [[ "$jar" == "$WORK/home/plantuml.jar" ]] \
+    && ! grep -rq 'plantuml_previewer_plantuml_jar_path' "$REPO_ROOT/.config/nvim"; then
+    echo "  ok - plantuml jar path set as g:plantuml_previewer#plantuml_jar_path"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL - plantuml jar path set as g:plantuml_previewer#plantuml_jar_path (got: $jar)"
+    FAIL=$((FAIL + 1))
+fi
+
+echo "== lazy.nvim bootstrap pinned to lazy-lock.json =="
+# helpers/lazy_bootstrap.lua against a throwaway repo with two commits: the
+# lockfile pins the first, so a clone left on the branch tip fails. Then,
+# when GitHub is reachable, a real clone at this config's lockfile commit.
+lock_commit="$(jq -r '.["lazy.nvim"].commit' "$REPO_ROOT/.config/nvim/lazy-lock.json")"
+fixture="$WORK/lazy-fixture"
+git init -q "$fixture"
+mkdir -p "$fixture/lua/lazy"
+for n in 1 2; do
+    echo "return $n" > "$fixture/lua/lazy/init.lua"
+    git -C "$fixture" add lua
+    git -C "$fixture" -c user.name=t -c user.email=t@example.invalid commit -q --no-verify -m "c$n"
+    [[ "$n" -eq 1 ]] && fixture_pin="$(git -C "$fixture" rev-parse HEAD)"
+done
+network=0
+if timeout 15 git ls-remote https://github.com/folke/lazy.nvim.git HEAD >/dev/null 2>&1; then
+    network=1
+fi
+cat > "$WORK/bootstrap_test.lua" <<'EOF'
+local cfg, work, fixture, pin, network = arg[1], arg[2], arg[3], arg[4], arg[5] == "1"
+package.path = cfg .. "/lua/?.lua;" .. package.path
+local b = require("helpers.lazy_bootstrap")
+local n = 0
+local function lock(text)
+  n = n + 1
+  local p = work .. "/lock-" .. n .. ".json"
+  local f = assert(io.open(p, "w"))
+  f:write(text)
+  f:close()
+  return p
+end
+local function run(name, lockfile, repo, fn, setup)
+  local path = work .. "/boot-" .. name .. "/lazy.nvim"
+  if setup then
+    setup(path)
+  end
+  local ok, err = b[fn or "install"](path, lockfile, repo)
+  local head = vim.system({ "git", "-C", path, "rev-parse", "HEAD" }, { text = true }):wait()
+  return { ok = ok, err = err or vim.NIL, exists = vim.uv.fs_stat(path) ~= nil,
+    tmp_exists = vim.uv.fs_stat(path .. ".tmp") ~= nil,
+    marker = vim.uv.fs_stat(path .. "/marker") ~= nil,
+    head = head.code == 0 and vim.trim(head.stdout) or vim.NIL }
+end
+local repo = "file://" .. fixture
+local pin_lock = lock('{"lazy.nvim": {"branch": "main", "commit": "' .. pin .. '"}}')
+local res = {
+  -- A clone interrupted before checkout (an older bootstrap's state) and a
+  -- leftover .tmp: ensure() replaces both with a pinned install.
+  interrupted = run("interrupted", pin_lock, repo, "ensure", function(path)
+    vim.system({ "git", "clone", "-q", "--no-checkout", repo, path }):wait()
+    vim.fn.mkdir(path .. ".tmp", "p")
+  end),
+  -- A working install is left as it is (lazy's restore pins it).
+  existing = run("existing", pin_lock, repo, "ensure", function(path)
+    vim.fn.mkdir(path .. "/lua/lazy", "p")
+    vim.fn.writefile({}, path .. "/lua/lazy/init.lua")
+    vim.fn.writefile({}, path .. "/marker")
+  end),
+  pinned = run("pinned", lock('{"lazy.nvim": {"branch": "main", "commit": "' .. pin .. '"}}'), repo),
+  no_lockfile = run("nolock", work .. "/missing.json", repo),
+  no_entry = run("noentry", lock('{"other": {"commit": "' .. pin .. '"}}'), repo),
+  option_like = run("optlike", lock('{"lazy.nvim": {"commit": "--upload-pack=touch /tmp/x"}}'), repo),
+  unknown_commit = run("unknown", lock('{"lazy.nvim": {"commit": "' .. string.rep("0", 40) .. '"}}'), repo),
+  github = network and run("github", cfg .. "/lazy-lock.json") or vim.NIL,
+}
+io.stdout:write(vim.json.encode(res))
+EOF
+out="$(cd "$WORK" && timeout 300 nvim --clean -l "$WORK/bootstrap_test.lua" \
+    "$WORK/config/nvim" "$WORK" "$fixture" "$fixture_pin" "$network" 2>/dev/null)"
+expect "clone checks out the locked commit, not the branch tip, via a .tmp dir" "$out" \
+    ".pinned.ok and .pinned.head == \"$fixture_pin\" and (.pinned.tmp_exists | not)"
+expect "interrupted clone (no checkout) and stale .tmp: replaced by a pinned install" "$out" \
+    ".interrupted.ok and .interrupted.head == \"$fixture_pin\" and (.interrupted.tmp_exists | not)"
+expect "existing working install: left as it is" "$out" '.existing.ok and .existing.marker'
+expect "no lockfile: refused before cloning, nothing left behind" "$out" \
+    '(.no_lockfile.ok | not) and (.no_lockfile.err | test("cannot read")) and (.no_lockfile.exists | not)'
+expect "no lazy.nvim entry, or a non-hex commit: refused, nothing cloned" "$out" \
+    '(.no_entry.ok | not) and (.no_entry.exists | not) and (.option_like.ok | not) and (.option_like.exists | not)'
+expect "commit missing upstream: checkout fails, partial clone removed" "$out" \
+    '(.unknown_commit.ok | not) and (.unknown_commit.err | test("checkout")) and (.unknown_commit.exists | not) and (.unknown_commit.tmp_exists | not)'
+if [[ "$network" -eq 1 ]]; then
+    expect "GitHub clone lands on lazy-lock.json's commit ($lock_commit)" "$out" \
+        ".github.ok and .github.head == \"$lock_commit\""
+else
+    echo "  SKIP - github.com unreachable; real lazy.nvim clone not checked"
+fi
+# Through config/lazy.lua: an incomplete lazy.nvim (interrupted clone) is not
+# loaded; with no pin it stops, loads no plugin, still starts.
+mkdir -p "$WORK/nolock" "$WORK/nolock/data/nvim/lazy/lazy.nvim/.git"
+cp -R "$WORK/config/nvim" "$WORK/nolock/nvim"
+jq 'del(.["lazy.nvim"])' "$REPO_ROOT/.config/nvim/lazy-lock.json" > "$WORK/nolock/nvim/lazy-lock.json"
+msg="$(XDG_CONFIG_HOME="$WORK/nolock" XDG_DATA_HOME="$WORK/nolock/data" XDG_STATE_HOME="$WORK/nolock/state" \
+    XDG_CACHE_HOME="$WORK/nolock/cache" timeout 60 nvim --headless \
+    -c 'lua io.stdout:write("lazy loaded: " .. tostring(package.loaded["lazy"] ~= nil) .. "\n")' -c 'qa!' 2>&1)"
+rc=$?
+if [[ "$rc" -eq 0 && "$msg" == *"plugins not loaded"* && "$msg" == *"lazy loaded: false"* \
+    && ! -e "$WORK/nolock/data/nvim/lazy/lazy.nvim" ]]; then
+    echo "  ok - init.lua without a lazy.nvim pin: incomplete clone removed, error shown, no plugins, nvim still runs"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL - init.lua without a lazy.nvim pin (rc=$rc): $msg"
+    FAIL=$((FAIL + 1))
+fi
 
 echo "== cursor restore =="
 # A state dir of its own, so the remembered positions (ShaDa) are neither

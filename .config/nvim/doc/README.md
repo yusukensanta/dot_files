@@ -512,6 +512,25 @@ end
 
 ---
 
+## Host-local Settings
+
+`lua/local/` is gitignored and never synced, so it holds what differs per
+machine. `lua/local/init.lua` runs at the end of `init.lua`;
+`lua/local/plugins/*.lua` are extra lazy.nvim specs.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `vim.g.rust_trusted_roots` | `{}` | Path prefixes (`~` expanded, symlinks resolved) of Rust projects you trust. rust-analyzer starts on its own only there (it runs project code: cargo metadata, build scripts, proc macros, clippy); elsewhere it does not start, Neovim says once per project how to trust it, and rustfmt runs with your `rustup default` toolchain instead of the project's `rust-toolchain.toml`. Empty or relative entries are ignored. A project is the topmost directory with a `Cargo.toml` above the file. |
+
+```lua
+-- ~/.config/nvim/lua/local/init.lua
+vim.g.rust_trusted_roots = { "~/work" }
+```
+
+After adding a root, reopen the file or run `:RustAnalyzer start`.
+
+---
+
 ## Troubleshooting
 
 ### Common Issues

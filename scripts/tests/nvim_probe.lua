@@ -154,6 +154,55 @@ if refjump then
   out.after_prev = vim.api.nvim_win_get_cursor(win)[1]
 end
 
+-- rust-analyzer's settings as rustaceanvim started it (only in trusted
+-- roots: lua/plugins/lang/rust.lua).
+local function rust_settings()
+  for _, c in ipairs(vim.lsp.get_clients({ bufnr = buf, name = "rust-analyzer" })) do
+    local ra = (c.config.settings or {})["rust-analyzer"] or {}
+    return {
+      id = c.id,
+      build_scripts = vim.tbl_get(ra, "cargo", "buildScripts", "enable") == nil and "default"
+        or vim.tbl_get(ra, "cargo", "buildScripts", "enable"),
+      proc_macro = vim.tbl_get(ra, "procMacro", "enable") == nil and "default" or ra.procMacro.enable,
+      check_on_save = ra.checkOnSave == nil and "default" or ra.checkOnSave,
+      check_command = vim.tbl_get(ra, "check", "command") or "default",
+    }
+  end
+end
+out.rust = rust_settings() or vim.NIL
+
+-- With PROBE_RUST_TRUST="prefix": trust that prefix the way the notice
+-- says (vim.g.rust_trusted_roots, then :RustAnalyzer start) and record the
+-- client that starts.
+local trust = os.getenv("PROBE_RUST_TRUST")
+if trust then
+  vim.g.rust_trusted_roots = { trust }
+  vim.cmd("RustAnalyzer start")
+  vim.wait(20000, function()
+    return rust_settings() ~= nil
+  end, 100)
+  out.rust_after_trust = rust_settings() or vim.NIL
+  vim.wait(500, function()
+    return false
+  end, 100)
+end
+
+-- DAP configurations rustaceanvim added for its debuggables ("Cargo: ..."),
+-- and whether rust.lua hooks tools.on_initialized (the second autoload).
+out.dap_rust = {}
+if package.loaded["dap"] then
+  for _, c in ipairs(require("dap").configurations.rust or {}) do
+    out.dap_rust[#out.dap_rust + 1] = c.name
+  end
+end
+if package.loaded["rustaceanvim.config.internal"] then
+  out.rust_on_initialized = type(require("rustaceanvim.config.internal").tools.on_initialized) == "function"
+end
+
+-- Mason's registry list, once something loaded mason (lspconfig does).
+out.mason_registries = package.loaded["mason"] and require("mason.settings").current.registries or vim.NIL
+out.plantuml_jar = vim.g["plantuml_previewer#plantuml_jar_path"] or vim.NIL
+
 out.loaded = {}
 for name, plugin in pairs(require("lazy.core.config").plugins) do
   if plugin._.loaded then

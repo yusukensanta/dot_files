@@ -13,6 +13,16 @@ return {
     build = ":MasonUpdate",
     cmd = { "Mason", "MasonUpdate", "MasonLog", "MasonInstall", "MasonUninstall", "MasonUninstallAll" },
     opts = {
+      -- The registry decides which version of each package (and from where)
+      -- :MasonInstall and mason-tool-installer install; unpinned, that is
+      -- whatever its newest release says on the day. Pinned to a release
+      -- tag, mason downloads that release once and skips refreshes while the
+      -- installed registry already has that version (:MasonUpdate included).
+      -- To bump: take the tag from
+      --   gh api repos/mason-org/mason-registry/releases/latest --jq .tag_name
+      -- put it below, then run :MasonUpdate and :MasonToolsUpdate.
+      -- Keep the string on one line: the pin checker reads it from here.
+      registries = { "github:mason-org/mason-registry@2026-12-15-mad-joke" },
       ui = {
         -- border inherited from 'winborder'
         icons = {
