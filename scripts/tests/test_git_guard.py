@@ -414,6 +414,9 @@ class MergeAllowedRepos(GuardCase):
             "git config remote.origin.url x; gh pr merge 5",
             "gh repo set-default acme/other; gh pr merge 5",
             "bash -c 'export G=1; gh pr merge 5'",
+            "command export G=1; gh pr merge 5", "builtin source x; gh pr merge 5",
+            "git $(echo remote) set-url origin x; gh pr merge 5",
+            "gh $SUB acme/other; gh pr merge 5",
         ])
         self.assert_all(None, [
             "if gh pr checks 5; then gh pr merge 5; fi",
@@ -428,8 +431,15 @@ class MergeAllowedRepos(GuardCase):
                         f"cd {self.repo} |& gh pr merge 5", f"true | cd {self.repo}; gh pr merge 5"):
             with self.subTest(command=command):
                 self.assertEqual(self.decide(command, cwd=other), "ask")
+                self.assertEqual(self.decide(command), "ask")  # unknown either way
         self.assertIsNone(self.decide(f"cd {self.repo} && gh pr merge 5", cwd=other))
         self.assertIsNone(self.decide(f"false || cd {self.repo}; gh pr merge 5", cwd=other))
+
+    def test_git_alias_that_changes_remotes_asks(self):
+        self.git("config", "alias.su", "remote set-url")
+        self.assert_all("ask", ["git su origin x; gh pr merge 5"])
+        self.git("config", "alias.st", "status")
+        self.assert_all(None, ["git st; gh pr merge 5"])
 
     def test_gh_resolved_must_be_base(self):
         self.git("config", "remote.origin.gh-resolved", "base")

@@ -65,7 +65,7 @@ class Command:
     def __init__(self) -> None:
         self.words: list[Word] = []
         self.subshells: list[list[Command]] = []
-        self.alone = True  # False in a pipeline or the background: a `cd` there stays put
+        self.alone = True  # False in a pipeline or the background, where shells differ on `cd`
 
 
 class _Reader:
@@ -864,6 +864,8 @@ class Shell:
         if words and os.path.basename(words[0]) in WRAPPERS:
             known = SHELLS | TOOLS | {"eval"}
             at = next((i for i, w in enumerate(words) if os.path.basename(w) in known), None)
+            if any(os.path.basename(w) in ENV_CHANGERS for w in words[:at]):
+                self.gh_context_changed[0] = True  # `command export`, `builtin source`
             if at is None:
                 return []
             if any(os.path.basename(w) == "xargs" for w in words[:at]):
@@ -876,12 +878,14 @@ class Shell:
                 self.gh_context_changed[0] = True
             return []
         name, args = os.path.basename(words[0]), words[1:]
-        if name in ENV_CHANGERS or (name == "git" and {"remote", "config"} & set(args)) or (
-            name == "gh" and "set-default" in args
-        ):
+        # A `gh pr merge` checks its own words; a dynamic word elsewhere may hide `remote`.
+        hides = any(a.dynamic for a in args) and subcommand(args)[:2] != ["pr", "merge"]
+        if name in ENV_CHANGERS or (name in ("git", "gh") and hides) or (
+            name == "git" and {"remote", "config"} & set(args)
+        ) or (name == "gh" and "set-default" in args):
             self.gh_context_changed[0] = True
         if name in ("cd", "pushd", "popd") and not alone:
-            pass  # runs in a subshell, so this shell stays where it is
+            self.cwd = None  # bash runs it in a subshell, zsh runs a pipeline's last part here
         elif name in ("cd", "pushd"):
             targets = [a for a in args if a == "-" or not a.startswith("-")]
             self.cwd = self.resolve(self.cwd, targets[0] if targets else Word("~"))
@@ -972,6 +976,8 @@ class Shell:
         if alias.startswith("!"):
             return shell.run(parse(" ".join([alias[1:], *args])))
         expanded = [c for command in parse(alias) for c in command.words]
+        if {"remote", "config"} & set(expanded):
+            self.gh_context_changed[0] = True
         if shell.depth > 8:
             return [ask("git alias expands too deeply to check")]
         return shell.judge_git([Word(o) for o in options] + expanded + args, directory)

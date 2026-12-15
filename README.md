@@ -347,9 +347,11 @@ repo: through `--repo`, a pull request URL, or, with neither, every remote of th
 current directory, none of them with a `gh-resolved` other than `base`. It is
 off when `GH_REPO` or `GH_HOST` appears in the command or the environment, when
 an assignment or wrapper (`GIT_DIR=`, `env -C`, `timeout`) precedes `gh`, or when
-an earlier part of the command exports, sources or evals anything, or runs
-`git remote`, `git config` or `gh repo set-default`. Every other row of the table
-still applies.
+an earlier part of the command exports, sources or evals anything, runs
+`git remote`, `git config` (directly or through an alias) or `gh repo set-default`,
+or passes `git` or `gh` a word known only when it runs (`$X`). A `cd` in a
+pipeline or in the background makes the directory unknown. Every other row of the
+table still applies.
 
 If that file is not valid JSON, has any other key, holds anything but lists of
 strings, or names a repo that is not `host/owner/repo`, every push and every merge
