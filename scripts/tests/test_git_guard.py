@@ -417,6 +417,8 @@ class MergeAllowedRepos(GuardCase):
             "command export G=1; gh pr merge 5", "builtin source x; gh pr merge 5",
             "git $(echo remote) set-url origin x; gh pr merge 5",
             "gh $SUB acme/other; gh pr merge 5",
+            "$X export G=1; gh pr merge 5", "env $X; gh pr merge 5",
+            "GIT_DIR=/x/.git git su; gh pr merge 5", "cd \"$D\"; git su; cd -; gh pr merge 5",
         ])
         self.assert_all(None, [
             "if gh pr checks 5; then gh pr merge 5; fi",

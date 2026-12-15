@@ -864,8 +864,8 @@ class Shell:
         if words and os.path.basename(words[0]) in WRAPPERS:
             known = SHELLS | TOOLS | {"eval"}
             at = next((i for i, w in enumerate(words) if os.path.basename(w) in known), None)
-            if any(os.path.basename(w) in ENV_CHANGERS for w in words[:at]):
-                self.gh_context_changed[0] = True  # `command export`, `builtin source`
+            if any(os.path.basename(w) in ENV_CHANGERS or w.dynamic for w in words[:at]):
+                self.gh_context_changed[0] = True  # `command export`, `builtin source`, `env $X`
             if at is None:
                 return []
             if any(os.path.basename(w) == "xargs" for w in words[:at]):
@@ -880,7 +880,7 @@ class Shell:
         name, args = os.path.basename(words[0]), words[1:]
         # A `gh pr merge` checks its own words; a dynamic word elsewhere may hide `remote`.
         hides = any(a.dynamic for a in args) and subcommand(args)[:2] != ["pr", "merge"]
-        if name in ENV_CHANGERS or (name in ("git", "gh") and hides) or (
+        if name in ENV_CHANGERS or words[0].dynamic or (name in ("git", "gh") and hides) or (
             name == "git" and {"remote", "config"} & set(args)
         ) or (name == "gh" and "set-default" in args):
             self.gh_context_changed[0] = True
@@ -968,6 +968,8 @@ class Shell:
                 return [ask("cannot tell which repository this push comes from")]
             verdict = judge_push(args, Repo(directory, options), self.switched[0], self.config)
             return [verdict] if verdict else []
+        if directory is None:
+            self.gh_context_changed[0] = True  # an alias here cannot be read
         alias = Repo(directory, options).config(f"alias.{sub}") if directory else None
         if alias is None:
             return []
