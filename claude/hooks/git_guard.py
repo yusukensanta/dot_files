@@ -851,8 +851,23 @@ SUDO_LONG = {"chdir": "dir", "chroot": "away=", "login": "login", "shell": "shel
                  "preserve-groups", "stdin", "version", "validate")}}
 DOAS_SHORT = {"s": "shell", "u": "value", "C": "value"}
 # sudo and doas, which hand their command's words to a shell with -s or -i
+XARGS_SHORT = {**{letter: "value" for letter in "adEILnPs"},
+               **{letter: "optional" for letter in "eil"}}
+XARGS_LONG = {**{name: "value" for name in (
+                  "arg-file", "delimiter", "max-args", "max-procs", "max-chars", "process-slot-var")},
+              **{name: "flag" for name in (
+                  "eof", "replace", "max-lines", "null", "interactive", "no-run-if-empty", "exit",
+                  "verbose", "show-limits", "open-tty", "help", "version")}}
 WRAPPER_OPTIONS = {"env": (ENV_SHORT, ENV_LONG), "sudo": (SUDO_SHORT, SUDO_LONG),
-                   "doas": (DOAS_SHORT, {})}
+                   "doas": (DOAS_SHORT, {}), "xargs": (XARGS_SHORT, XARGS_LONG),
+                   "exec": ({"a": "value"}, {}),
+                   "time": ({"o": "value", "f": "value"},
+                            {"output": "value", "format": "value",
+                             **{name: "flag" for name in (
+                                 "append", "portability", "quiet", "verbose", "help", "version")}})}
+# The options of read and mapfile that take a value (not a variable name).
+READ_VALUES = {"read": "dptnNui", "mapfile": "dnOsuCc", "readarray": "dnOsuCc"}
+READERS = {*READ_VALUES, "getopts", "printf"}
 FIND_ACTIONS = {"-exec": True, "-ok": True, "-execdir": False, "-okdir": False}
 
 
@@ -860,6 +875,58 @@ def changes_git(word: str) -> bool:
     """Whether setting or unsetting `word` (NAME or NAME=value) may point git elsewhere."""
     name = word.split("=", 1)[0].rstrip("+")
     return "$" in name or (name.startswith("GIT_") and not GIT_HARMLESS.match(name))
+
+
+def assigns_git(name: str, args: list[Word]) -> bool:
+    """Whether a builtin that assigns a variable may assign a GIT_* one (or a nameref to it)."""
+    if name in ("declare", "typeset", "local") and any(re.match(r"^-\w*n", a) for a in args):
+        values = [a for a in args if not a.startswith("-")]
+        return any("=" not in a or changes_git(a.split("=", 1)[1]) for a in values)
+    if name == "printf":  # bash uses the last -v; check each
+        return any(changes_git(args[position + 1] if arg == "-v" else arg[2:])
+                   for position, arg in enumerate(args[:-1])
+                   if arg.startswith("-v") and not arg.dynamic) or any(
+                       a.dynamic and a.startswith("-") for a in args)
+    if name == "getopts":
+        return len(args) > 1 and changes_git(args[1])
+    if name in READ_VALUES:
+        return any(changes_git(target) for target in read_targets(args, READ_VALUES[name]))
+    return False
+
+
+def read_targets(args: list[Word], values: str) -> list[Word]:
+    """The variable names `read`/`mapfile` assign: positional words and `-a NAME`."""
+    targets: list[Word] = []
+    rest = iter(args)
+    for arg in rest:
+        if arg == "--":
+            targets += rest
+        elif not arg.startswith("-") or len(arg) == 1 or arg.dynamic:
+            targets.append(arg)
+        else:
+            for position, letter in enumerate(arg[1:], start=1):
+                if letter == "a" or letter in values:
+                    tail = suffix(arg, position + 1)
+                    value = tail if tail else next(rest, Word(""))
+                    if letter == "a":
+                        targets.append(value)
+                    break
+    return targets
+
+
+def set_reads_assignments(args: list[Word]) -> bool:
+    """Whether `set` turns on -a (export every assignment) or -k (assignments after the name)."""
+    rest = iter(args)
+    for arg in rest:
+        if arg.dynamic:
+            return True
+        if arg == "--" or arg in ("-", "+") or not arg.startswith(("-", "+")):
+            return False  # what follows sets the positional parameters
+        if re.match(r"^[-+]\w*[ka]", arg):
+            return True
+        if arg.endswith("o") and next(rest, "") in ("keyword", "allexport"):
+            return True
+    return False
 
 
 def long_option(name: str, table: dict[str, str]) -> str:
@@ -902,9 +969,12 @@ class Shell:
         found: list[Verdict] = []
         for position, command in enumerate(commands):
             following = commands[position + 1] if position + 1 < len(commands) else None
-            if (len(command.words) == 1 and following is not None and not following.words
+            words = command.words
+            lead = next((i for i, w in enumerate(words) if w not in KEYWORDS | {"time"}
+                         and not (w == "-p" and i and words[i - 1] == "time")), len(words))
+            if (len(words) - lead == 1 and following is not None and not following.words
                     and following.subshells == [[]]):
-                self.defines(command.words[0])  # `name() { ...; }`
+                self.defines(words[lead])  # `name() { ...; }`, also after `then`, `{`, ...
             for subshell in command.subshells:
                 found += self.child().run(subshell)
             found += self.judge(command.words, command.alone)
@@ -956,8 +1026,8 @@ class Shell:
         if (name in ("source", ".") or (words[0].dynamic and "/" not in words[0])
                 or (name in DECLARERS and any(changes_git(a) for a in args))
                 or (name == "alias" and any("=" in a for a in args))
-                or (name == "set" and any(a.dynamic or a == "keyword" or re.match(r"^[-+]\w*k", a)
-                                          for a in args))):  # `set -k` reads later assignments
+                or (name == "set" and set_reads_assignments(args))
+                or assigns_git(name, args)):
             self.git_env_changed[0] = True
         if name in MOVERS and here is False:
             return []  # an external `cd` (`env cd x`) moves only itself
@@ -1009,10 +1079,23 @@ class Shell:
             return self.find_actions(rest, env, directory, alone)
         if name == "command" and rest and re.match(r"^-[pvV]*[vV]", rest[0]):
             return []  # `command -v` only looks the name up
+        if name == "coproc":
+            if len(rest) > 1 and rest[1] in KEYWORDS:
+                rest = rest[1:]  # `coproc NAME { ...; }`
+            shell = self.child()
+            shell.cwd = directory
+            found = shell.judge([w for w in env if ASSIGNMENT.match(w)] + rest)
+            if rest and rest[0] in KEYWORDS:
+                # The rest of the group is read as if it ran here, but runs in the
+                # coprocess, where a `cd` in it moves.
+                self.cwd = None
+            return found
         if name in WRAPPER_OPTIONS:
-            rest, directory, through_shell = self.options(rest, *WRAPPER_OPTIONS[name], directory)
+            rest, directory, mode = self.options(rest, *WRAPPER_OPTIONS[name], directory)
             words_start = next((i for i, w in enumerate(rest) if not ASSIGNMENT.match(w)), None)
-            if through_shell and words_start is not None:
+            if mode == "unreadable":
+                return [ask(f"cannot tell what {name} -S runs")]
+            if mode == "shell" and words_start is not None:
                 # `sudo -s 'git push'`: the words are joined and run by a shell
                 shell = self.child()
                 shell.cwd = directory
@@ -1021,7 +1104,7 @@ class Shell:
             lead = rest[words_start] if words_start is not None else ""
             if re.search(r"\s", lead) and MENTIONS_TOOL.search(lead):
                 return [ask(f"cannot tell what {name} runs")]  # `sudo 'git push'`
-        runs = RUNS | MOVERS | ENV_CHANGERS if here is not False else RUNS
+        runs = RUNS | MOVERS | ENV_CHANGERS | READERS if here is not False else RUNS
         at = next((i for i, w in enumerate(rest) if os.path.basename(w) in runs), None)
         prefix = rest if at is None else rest[:at]
         if any(os.path.basename(w) in ENV_CHANGERS or w.dynamic for w in prefix):
@@ -1033,15 +1116,23 @@ class Shell:
         command = rest[at:]
         if name == "xargs":
             command = command + [unknown_word()]  # more arguments arrive on standard input
-        return self.judge_command(command, env + prefix, directory, alone, here)
+        found = self.judge_command(command, env + prefix, directory, alone, here)
+        if os.path.basename(command[0]) in TOOLS:
+            # `timeout -s git 5 git push`: an option's value may have looked like the command
+            for position in range(1, len(command)):
+                if os.path.basename(command[position]) in RUNS:
+                    found += self.judge_command(command[position:], env + prefix, directory,
+                                                alone, here)
+        return found
 
     def options(self, rest: list[Word], short: dict[str, str], long: dict[str, str],
-                directory: str | None) -> tuple[list[Word], str | None, bool]:
-        """Read `env`'s, `sudo`'s or `doas`'s options.
+                directory: str | None) -> tuple[list[Word], str | None, str]:
+        """Read a wrapper's options (`env`, `sudo`, `doas`, `xargs`, `exec`).
 
-        Returns what follows them, where the command runs and whether a shell runs it.
+        Returns what follows them, where the command runs, and "shell" when a shell
+        runs it or "unreadable" when its words cannot be told.
         """
-        through_shell = False
+        mode = ""
         while rest and rest[0].startswith("-") and rest[0] != "-":
             arg = rest.pop(0)
             if arg == "--":
@@ -1070,12 +1161,14 @@ class Shell:
                 if kind == "dir":
                     directory = self.resolve(directory, value)
                 if kind in ("shell", "login"):
-                    through_shell = True
+                    mode = "shell"
                 if kind in ("login", "away=", "?") or (kind == "unset" and changes_git(value)):
                     directory = None
+                elif kind == "split" and ("\\" in value or "$" in value):
+                    mode = "unreadable"  # env -S has its own escapes (\_, \c) and ${VAR}
                 elif kind == "split":  # `env -S 'words'` splits them into more arguments
                     rest = [w for command in parse(value) for w in command.words] + rest
-        return rest, directory, through_shell
+        return rest, directory, mode
 
     def find_actions(self, args: list[Word], env: list[Word], directory: str | None,
                      alone: bool) -> list[Verdict]:
