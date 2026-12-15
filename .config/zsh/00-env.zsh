@@ -62,12 +62,18 @@ for brew_prefix in "${DOTFILES_BREW_PREFIXES[@]}"; do
     fi
 done
 
-[[ -d "$HOME/.local/share/coursier/bin" ]] && export PATH="$HOME/.local/share/coursier/bin:$PATH"
-[[ -d "$HOME/.dotnet" ]] && export PATH="$HOME/.dotnet:$PATH"
+# Package managers' global bin directories (coursier, dotnet tools, pnpm;
+# bun in .zshrc) go at the END, after the system directories: anything a
+# package installs there is then found only when nothing earlier has the
+# same name, so a package can't shadow ls, git or sudo. ~/.local/bin and
+# ~/.cargo/bin above keep their place in front (their tools are meant to
+# win over the distro's). typeset -U keeps the first copy of a duplicate.
+[[ -d "$HOME/.local/share/coursier/bin" ]] && path+=("$HOME/.local/share/coursier/bin")
+[[ -d "$HOME/.dotnet" ]] && path+=("$HOME/.dotnet")
 export AWS_PAGER=""
 
 export PNPM_HOME="$HOME/.local/share/pnpm"
-[[ -d "$PNPM_HOME" ]] && export PATH="$PNPM_HOME:$PATH"  # typeset -U PATH above dedupes automatically
+[[ -d "$PNPM_HOME" ]] && path+=("$PNPM_HOME")
 
 # === SECURITY SETTINGS ===
 umask 022

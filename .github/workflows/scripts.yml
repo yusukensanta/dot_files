@@ -56,12 +56,18 @@ jobs:
           gitleaks version
           REQUIRE_GITLEAKS=1 bash scripts/tests/test_git_hooks.sh
 
+      # scripts/check_pins.sh against fixture files, gh and curl stubbed.
+      - name: Run the pin checker tests
+        run: bash scripts/tests/test_check_pins.sh
+
       # claude/scripts/hagent.py: temp git repos, stubbed gh/herdr/claude and a
       # fake /proc, so nothing outside the temp directories is touched.
+      # coverage (and ruff) come from .github/requirements-ci.txt, pinned by
+      # version and sha256; --require-hashes refuses anything else.
       - name: Run the hagent tests
         run: |
           python3 -m venv /tmp/cov
-          /tmp/cov/bin/pip install --quiet coverage==7.10.0
+          /tmp/cov/bin/pip install --quiet --require-hashes -r .github/requirements-ci.txt
           /tmp/cov/bin/coverage run --include=claude/scripts/hagent.py \
             -m unittest discover -s scripts/tests -p test_hagent.py
           /tmp/cov/bin/coverage report --fail-under=80
@@ -117,6 +123,9 @@ jobs:
           gitleaks version
           REQUIRE_GITLEAKS=1 bash scripts/tests/test_git_hooks.sh
 
+      - name: Run the pin checker tests
+        run: bash scripts/tests/test_check_pins.sh
+
   # Ruff with a py314 target (py39 for the hooks, which must still start on
   # an older Python) and pyrun's own tests, which need no real Python.
   python:
@@ -133,7 +142,7 @@ jobs:
       - name: Ruff
         run: |
           python3 -m venv /tmp/ruff
-          /tmp/ruff/bin/pip install --quiet ruff==0.17.7
+          /tmp/ruff/bin/pip install --quiet --require-hashes -r .github/requirements-ci.txt
           /tmp/ruff/bin/ruff check .
 
       - name: Run the Python floor tests

@@ -204,6 +204,34 @@ else
 fi
 echo
 
+echo "--- package managers' global bins go after the system dirs, and only when present ---"
+# bun, pnpm, dotnet and coursier install whatever a package names into these
+# directories; behind /usr/bin and /bin a package can't shadow a system command.
+# shellcheck disable=SC2016  # expanded by zsh
+pm_dirs='$HOME/.bun/bin $HOME/.local/share/pnpm $HOME/.dotnet $HOME/.local/share/coursier/bin'
+# shellcheck disable=SC2016  # expanded by zsh
+pm_absent="$(zsh -i -c 'n=0; for d in '"$pm_dirs"'; do (( ${path[(Ie)$d]} )) && n=$((n+1)); done; print -r -- "PMABSENT $n"' 2>/dev/null | grep -a '^PMABSENT ' | tail -1)"
+if [[ "$pm_absent" == "PMABSENT 0" ]]; then
+    pass "none of them on PATH while the directories don't exist"
+else
+    fail "a missing package-manager dir is on PATH: ${pm_absent:-<nothing>}"
+fi
+mkdir -p "$HOME/.bun/bin" "$HOME/.local/share/pnpm" "$HOME/.dotnet" "$HOME/.local/share/coursier/bin"
+# shellcheck disable=SC2016  # expanded by zsh
+pm_out="$(zsh -i -c 'm=${path[(Ie)/usr/bin]}; (( ${path[(Ie)/bin]} > m )) && m=${path[(Ie)/bin]}; out="PMORDER $m"; for d in '"$pm_dirs"'; do out+=" ${path[(Ie)$d]}"; done; print -r -- $out' 2>/dev/null | grep -a '^PMORDER ' | tail -1)"
+read -r _ pm_sys pm_bun pm_pnpm pm_dotnet pm_cs <<< "$pm_out"
+pm_good=true
+for p in "$pm_bun" "$pm_pnpm" "$pm_dotnet" "$pm_cs"; do
+    [[ "${p:-0}" -gt "${pm_sys:-0}" && "${pm_sys:-0}" -gt 0 ]] || pm_good=false
+done
+if $pm_good; then
+    pass "bun (#$pm_bun), pnpm (#$pm_pnpm), dotnet (#$pm_dotnet), coursier (#$pm_cs) all after /usr/bin and /bin (#$pm_sys)"
+else
+    fail "expected each package-manager dir after /usr/bin and /bin, got positions: ${pm_out:-<nothing>}"
+fi
+rm -rf "$HOME/.bun" "$HOME/.local/share/pnpm" "$HOME/.dotnet" "$HOME/.local/share/coursier"
+echo
+
 if [[ "$(uname -s)" == Linux ]]; then
     echo "--- Homebrew on Linux is not put on PATH by the config ---"
     # Whatever the caller's PATH has is taken out first, so an entry that

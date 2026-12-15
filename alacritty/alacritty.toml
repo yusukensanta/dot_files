@@ -5,3 +5,14 @@
 # beat the preset.
 [general]
 import = ["font.toml"]
+
+# OSC 52: an escape sequence by which a program writes the clipboard. Kept to
+# copy only (Alacritty's default, written out so a changed default can't turn
+# on paste, which would let any program read the clipboard). Copy stays on
+# because it is the only way to the local clipboard from a remote shell:
+# Neovim 0.10+ uses it by itself over SSH, and tmux (set-clipboard external)
+# hands its copies on with it. The cost: text printed raw to the terminal,
+# such as a directory name in the prompt, can overwrite the clipboard. See
+# README.md "Security notes".
+[terminal]
+osc52 = "OnlyCopy"

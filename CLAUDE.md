@@ -14,7 +14,7 @@ for WSL, native Linux and macOS. The repo is public.
 | `claude/hooks/git_guard.py` | Push and merge guard hook (standard library only) |
 | `claude/hooks/lint_on_edit.py` | Lint-after-edit hook: shellcheck, `zsh -n`, actionlint (standard library) |
 | `.config/git/hooks/` | Global pre-commit/pre-push hooks (gitleaks, then the repo's own hook), via `core.hooksPath` |
-| `scripts/` | `install_*.sh`, `sync_to_host.sh` (repo to `$HOME`), `sync_here.sh` (`$HOME` to repo) |
+| `scripts/` | `install_*.sh`, `sync_to_host.sh` (repo to `$HOME`), `sync_here.sh` (`$HOME` to repo), `check_pins.sh` (outdated pins; weekly in `pin-check.yml`) |
 | `scripts/lib/` | Shared shell code for the scripts |
 | `scripts/tests/` | Tests |
 
@@ -22,7 +22,9 @@ for WSL, native Linux and macOS. The repo is public.
 
 ```bash
 bash scripts/tests/test_sync_scripts.sh    # install and sync scripts, plus shellcheck
-bash scripts/tests/test_git_hooks.sh       # global gitleaks hooks and gitignore (real git + gitleaks)
+bash scripts/tests/test_git_hooks.sh       # global gitleaks hooks, gitignore and git config (real git + gitleaks)
+bash scripts/tests/test_check_pins.sh      # scripts/check_pins.sh with stubbed gh/curl
+scripts/check_pins.sh                      # real run: outdated pins (needs jq and gh auth; exit 1 outdated, 2 lookup error)
 claude/scripts/pyrun -m unittest discover -s scripts/tests -p 'test_*.py'   # hagent, git_guard, lint_on_edit
 uvx --python 3.14 coverage run --include=claude/scripts/hagent.py -m unittest discover -s scripts/tests -p test_hagent.py && uvx --python 3.14 coverage report --fail-under=80
 # same coverage command for claude/hooks/git_guard.py (test_git_guard.py) and claude/hooks/lint_on_edit.py (test_lint_on_edit.py)

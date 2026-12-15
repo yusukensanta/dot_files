@@ -1,7 +1,14 @@
-# Workflow actions are pinned to commit SHAs; this keeps the pins current.
+# Workflow actions are pinned to commit SHAs, and the Python tools CI
+# installs to versions and hashes (.github/requirements-ci.txt); this keeps
+# both current. Everything else pinned is reported by scripts/check_pins.sh
+# (.github/workflows/pin-check.yml).
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: pip
+    directory: /.github
     schedule:
       interval: monthly
