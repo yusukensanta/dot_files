@@ -486,11 +486,10 @@ vim.lsp.enable("lua_ls")
 :checkhealth
 
 " LSP info
-:LspInfo
-:LspLog
+:checkhealth vim.lsp
 
 " Treesitter info
-:TSInstallInfo
+:checkhealth nvim-treesitter
 ```
 
 ### Testing Your Configuration

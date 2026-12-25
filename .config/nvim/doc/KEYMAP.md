@@ -2,7 +2,7 @@
 
 **Leader key**: `<space>`
 **Local leader**: `\` (backslash) — buffer/filetype-scoped mappings only (e.g. octo.nvim's PR/issue/review buffers)
-**Neovim version**: 0.12.6
+**Neovim version**: 0.13.0
 
 **Design notes** (why these bindings, not defaults):
 - Leader is `<space>` — pressed with the thumb, so it is the cheapest key to reach (the old `,` was a middle-finger reach). `<space>` itself is nopped in Normal and Visual mode (`x`, not `v`: Select mode, used by snippet placeholders, still types a space), which only costs vim's built-in `<space>` (same as `l`). Vim's built-in `,` (repeat last `f`/`F`/`t`/`T`, reversed) is back, paired with `;`.
@@ -12,7 +12,7 @@
 - blink.cmp completion nav uses `<C-p>`/`<C-n>` (vim's own native insert-completion convention: p=prev, n=next) — not `<C-l>`/`<C-k>`, which had directions backwards relative to vim's j/k up/down sense.
 - Merge conflicts are resolved in Diffview's merge tool only (Neogit opens it for a conflicted file), with Diffview's own default keys — one conflict UI, not two.
 - `<C-b>` is never bound to anything (e.g. an alternate-buffer toggle) — it's the prefix key for tmux and other terminal multiplexers, so it never reaches Neovim when running inside one. Buffer next/prev use Neovim's default `]b`/`[b` instead (see Buffer Management below).
-- Prefer Neovim's defaults to a custom key for the same job: tab pages are `gt`/`gT` (opening one has no default key, so `<space><Tab>` runs `:tabnew`), tags `<C-]>`/`<C-t>` and `]t`/`[t`/`]T`/`[T`, buffers `]b`/`[b`, signature help `<C-s>` (insert) — none of those keys is rebound to something else. The deliberate exception is `<C-l>` (window nav, above); its default job, clearing the search highlight, moved to `<Esc>`.
+- Prefer Neovim's defaults to a custom key for the same job: tab pages are `gt`/`gT` (opening one has no default key, so `<space><Tab>` runs `:tabnew`), tags `<C-]>`/`<C-t>` and `]t`/`[t`/`]T`/`[T`, buffers `]b`/`[b`, signature help `<C-s>` (insert) — none of those keys is rebound to something else. The deliberate exception is `<C-l>` (window nav, above); its default job, clearing the search highlight and the multicursors, moved to `<Esc>`.
 - No key is both a mapping and a prefix of longer mappings (e.g. lazy.nvim is `<space>L`, not `<space>l`, because `<space>lr`/`<space>li` exist): such a key only fires after `timeoutlen`.
 - Visual-mode mappings use mode `x`, never `v`: `v` also covers Select mode, where a snippet placeholder must take typed characters as text.
 
@@ -58,7 +58,7 @@ These keymaps are provided by Neovim — no config needed.
 | `<C-l>` | n | Move focus to right window | keymaps.lua |
 | `<C-j>` | n | Move focus to lower window | keymaps.lua |
 | `<C-k>` | n | Move focus to upper window | keymaps.lua |
-| `<Esc>` | n | Clear search highlight (the default `<C-l>`'s job) | keymaps.lua |
+| `<Esc>` | n | Clear search highlight and multicursors (the default `<C-l>`'s job) | keymaps.lua |
 | `<space>e` | n | Show diagnostic float | keymaps.lua |
 | `jj` | i | Exit insert mode | keymaps.lua |
 | `<C-\>` | t | Exit terminal mode | keymaps.lua |
@@ -77,7 +77,7 @@ These keymaps are provided by Neovim — no config needed.
 | Key | Mode | Action | Source |
 |-----|------|--------|--------|
 | `<space>uu` | n | Undotree — toggle undo history | keymaps.lua |
-| `<space>ud` | n | DiffTool — compare directories | keymaps.lua |
+| `<space>ud` | n | DiffTool — compare two directories or files (asks for both paths) | keymaps.lua |
 
 ---
 
@@ -103,7 +103,7 @@ Custom keymaps that supplement built-in defaults above.
 |-----|------|--------|
 | `<space>ma` | n | Mason open |
 | `<space>lr` | n | LSP restart server |
-| `<space>li` | n | LSP server info |
+| `<space>li` | n | LSP server info (`:checkhealth vim.lsp`) |
 
 ---
 
@@ -197,7 +197,6 @@ Custom keymaps that supplement built-in defaults above.
 | Key | Mode | Action |
 |-----|------|--------|
 | `<space>gg` | n | Neogit open / status |
-| `<space>gs` | n | Neogit status |
 | `<space>gcm` | n | Neogit commit |
 | `<space>gp` | n | Neogit push |
 | `<space>gl` | n | Neogit log |
@@ -337,13 +336,14 @@ Requires `gh` CLI authenticated. Uses fzf-lua as picker.
 
 ---
 
-## Folding (nvim-ufo)
+## Folding (built-in)
 
 | Key | Mode | Action |
 |-----|------|--------|
-| `zR` | n | Open all folds |
-| `zM` | n | Close all folds |
-| `zK` | n | Peek fold content |
+| `zR` / `zM` | n | Open / close all folds |
+| `za` | n | Toggle the fold under the cursor |
+
+> Neovim's own keys. Folds come from the language server where it has them, else from treesitter.
 
 ---
 
@@ -380,6 +380,9 @@ Requires `gh` CLI authenticated. Uses fzf-lua as picker.
 | Key | Mode | Action |
 |-----|------|--------|
 | `<space>o` | n | Open Oil file manager |
+
+> Opening a directory (`nvim DIR`, `:edit DIR`) opens Oil too.
+> Oil turns netrw off, so `:edit scp://…` does not work; for files over SSH use `:edit oil-ssh://user@host/path/`.
 
 > Inside Oil buffer:
 

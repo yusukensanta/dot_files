@@ -70,9 +70,11 @@ local options = {
   confirm = true,      -- Confirm before closing unsaved files
   foldlevel = 99,      -- Start with all folds open
   foldlevelstart = 99, -- Start with all folds open
-  -- foldmethod / foldexpr / foldtext intentionally omitted:
-  -- nvim-ufo (ufo.lua) owns fold management and resets foldmethod to "manual" internally.
-  -- Setting foldmethod = "expr" here conflicts with ufo and corrupts the fold column.
+  -- Treesitter folds; helpers/folds.lua switches to the language server's fold
+  -- ranges in buffers whose server has them.
+  foldmethod = "expr",
+  foldexpr = "v:lua.vim.treesitter.foldexpr()",
+  foldtext = "v:lua.require'helpers.folds'.text()", -- First line + number of hidden lines
   grepprg = "rg --vimgrep", -- The default adds -uu (also searches .gitignore'd files)
   laststatus = 3, -- Global statusline
   linebreak = true, -- Wrap at word boundaries

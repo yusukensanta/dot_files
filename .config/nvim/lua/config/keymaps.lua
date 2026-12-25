@@ -16,13 +16,13 @@ vim.cmd("packadd nvim.difftool")
 
 -- Normal mode keymaps
 -- Direct single-chord window nav.
--- <C-l> replaces the default <C-l> (clear search highlight + redraw), so
--- <Esc> below clears the highlight instead.
+-- <C-l> replaces the default <C-l> (clear search highlight and multicursors,
+-- redraw), so <Esc> below clears both instead.
 map("n", "<C-h>", "<C-w><C-h>", "Keymaps - Move focus to left window")
 map("n", "<C-l>", "<C-w><C-l>", "Keymaps - Move focus to right window")
 map("n", "<C-j>", "<C-w><C-j>", "Keymaps - Move focus to lower window")
 map("n", "<C-k>", "<C-w><C-k>", "Keymaps - Move focus to upper window")
-map("n", "<Esc>", "<cmd>nohlsearch<CR><Esc>", "Keymaps - Clear search highlight")
+map("n", "<Esc>", "<cmd>nohlsearch<bar>lua vim.api.nvim_buf_clear_namespace(0, vim.api.nvim_create_namespace('nvim.multicursor'), 0, -1)<CR><Esc>", "Keymaps - Clear search highlight and multicursors")
 map("n", "<leader>e", function()
   vim.diagnostic.open_float({ scope = "line" })
 end, "Keymaps - Show diagnostic message")
@@ -46,4 +46,15 @@ map("x", ">", ">gv", "Indent right and reselect")
 
 -- Built-in tools (0.12+)
 map("n", "<leader>uu", "<cmd>Undotree<CR>", "Undotree - Toggle undo history")
-map("n", "<leader>ud", "<cmd>DiffTool<CR>", "DiffTool - Compare directories")
+map("n", "<leader>ud", function()
+  vim.ui.input({ prompt = "Compare (left): ", completion = "file" }, function(left)
+    if not left or left == "" then
+      return
+    end
+    vim.ui.input({ prompt = "With (right): ", completion = "file" }, function(right)
+      if right and right ~= "" then
+        vim.cmd.DiffTool({ args = { left, right } })
+      end
+    end)
+  end)
+end, "DiffTool - Compare directories or files")

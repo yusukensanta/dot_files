@@ -1,5 +1,6 @@
 -- General autocmds, the same for every filetype: yank highlight,
--- auto-mkdir, cursor restore (CodingExperience) and autoread (AutoRead).
+-- auto-mkdir, cursor restore (CodingExperience) and a notice when a file is
+-- reloaded (AutoRead).
 -- Per-language buffer settings (indent, spell, ...) live in
 -- after/ftplugin/<filetype>.lua; formatting is conform's
 -- (lua/plugins/conform.lua).
@@ -15,7 +16,7 @@ vim.api.nvim_create_autocmd("TextYankPost", {
   group = coding_group,
   pattern = "*",
   callback = function()
-    vim.hl.on_yank({ higroup = "IncSearch", timeout = 150 })
+    vim.hl.hl_op({ higroup = "IncSearch", timeout = 150 })
   end,
 })
 
@@ -64,22 +65,14 @@ vim.api.nvim_create_autocmd("BufReadPost", {
 
 local autoread_group = vim.api.nvim_create_augroup("AutoRead", { clear = true })
 
-vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter" }, {
-  group = autoread_group,
-  pattern = "*",
-  callback = function()
-    if vim.fn.mode() ~= 'c' then  -- Don't check in command-line mode
-      vim.cmd("checktime")
-    end
-  end,
-  desc = "Check if file needs to be reloaded from disk"
-})
-
+-- No :checktime autocmd: 'autoread' watches the files itself (0.13+). Where
+-- watching does not work (WSL's /mnt/c), Neovim still checks when it gets the
+-- focus and when you switch to the buffer.
 vim.api.nvim_create_autocmd("FileChangedShellPost", {
   group = autoread_group,
   pattern = "*",
-  callback = function()
-    vim.notify("File reloaded: " .. vim.fn.expand("%"), vim.log.levels.WARN)
+  callback = function(args) -- Not "%": the file may be in a background buffer
+    vim.notify("File reloaded: " .. vim.fn.fnamemodify(args.file, ":~:."), vim.log.levels.WARN)
   end,
   desc = "Notify when file is auto-reloaded"
 })

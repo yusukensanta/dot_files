@@ -74,6 +74,7 @@ return {
     opts = { servers = {} },
     config = function(_, opts)
       require("helpers.lsp").setup_attach()
+      require("helpers.folds").setup()
       for name, server in pairs(opts.servers) do
         if server then
           if next(server) then
@@ -85,7 +86,7 @@ return {
     end,
     keys = {
       { "<leader>lr", "<cmd>lsp restart<cr>", desc = "LSP: restart server" },
-      { "<leader>li", "<cmd>lsp info<cr>", desc = "LSP: server info" },
+      { "<leader>li", "<cmd>checkhealth vim.lsp<cr>", desc = "LSP: server info" },
     },
   },
 }
