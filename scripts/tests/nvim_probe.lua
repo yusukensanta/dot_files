@@ -18,6 +18,11 @@ local buf = vim.api.nvim_get_current_buf()
 -- Where the cursor landed on open (after the cursor-restore autocmd).
 out.cursor_line = vim.api.nvim_win_get_cursor(0)[1]
 
+-- With PROBE_HIDE=1 the buffer is not in any window while its servers attach.
+if os.getenv("PROBE_HIDE") == "1" then
+  vim.cmd("hide enew")
+end
+
 local function client_names()
   local names = {}
   for _, c in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
@@ -43,6 +48,9 @@ vim.wait(tonumber(os.getenv("PROBE_SETTLE_MS") or "1500"), function()
   return false
 end, 100)
 
+if os.getenv("PROBE_HIDE") == "1" then
+  vim.cmd.buffer(buf)
+end
 out.clients = client_names()
 out.filetype = vim.bo[buf].filetype
 out.shiftwidth = vim.bo[buf].shiftwidth
@@ -64,6 +72,35 @@ out.diagnostic_sources = {}
 for _, d in ipairs(vim.diagnostic.get(buf)) do
   if d.source and not vim.tbl_contains(out.diagnostic_sources, d.source) then
     out.diagnostic_sources[#out.diagnostic_sources + 1] = d.source
+  end
+end
+
+-- With PROBE_FOLD="line": wait for a fold there, close all folds with zM and
+-- record that fold and its text; then open all with zR. Before the save, whose
+-- formatter may move the lines.
+local fold_line = tonumber(os.getenv("PROBE_FOLD") or "")
+if fold_line then
+  vim.wait(10000, function()
+    return vim.fn.foldlevel(fold_line) > 0
+  end, 100)
+  out.fold = { method = vim.wo.foldmethod, expr = tostring(vim.wo.foldexpr) }
+  out.fold.closed_on_open = vim.fn.foldclosed(fold_line)
+  vim.cmd("normal! zM")
+  out.fold.first, out.fold.last = vim.fn.foldclosed(fold_line), vim.fn.foldclosedend(fold_line)
+  local started = vim.uv.hrtime()
+  out.fold.text = vim.fn.foldtextresult(fold_line)
+  out.fold.text_ms = (vim.uv.hrtime() - started) / 1e6
+  vim.cmd("normal! zR")
+  out.fold.after_zR = vim.fn.foldclosed(fold_line)
+  -- Without its servers, the buffer folds with treesitter again.
+  if #out.clients > 0 then
+    for _, c in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
+      c:stop(true)
+    end
+    vim.wait(10000, function()
+      return #client_names() == 0 and vim.wo.foldexpr:match("treesitter") and vim.fn.foldlevel(fold_line) > 0
+    end, 50)
+    out.fold.stopped = { expr = tostring(vim.wo.foldexpr), level = vim.fn.foldlevel(fold_line) }
   end
 end
 
@@ -135,7 +172,7 @@ if os.getenv("PROBE_KEYMAPS") == "1" then
   -- <Esc> also drops the multicursors (0.13's default <C-l> does; that key
   -- is window navigation here).
   local mc_ns = vim.api.nvim_create_namespace("nvim.multicursor")
-  vim.api.nvim_buf_set_extmark(buf, mc_ns, 0, 0, {})
+  vim.api.nvim_feedkeys("Q", "x", false)
   out.cursors_before_esc = #vim.api.nvim_buf_get_extmarks(buf, mc_ns, 0, -1, {})
   vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "x", false)
   out.cursors_after_esc = #vim.api.nvim_buf_get_extmarks(buf, mc_ns, 0, -1, {})
@@ -161,26 +198,12 @@ if os.getenv("PROBE_KEYMAPS") == "1" then
   vim.cmd("bwipeout!")
 end
 
--- With PROBE_FOLD="line": wait for a fold there, close all folds with zM and
--- record that fold and its text; then open all with zR.
-local fold_line = tonumber(os.getenv("PROBE_FOLD") or "")
-if fold_line then
-  vim.wait(10000, function()
-    return vim.fn.foldlevel(fold_line) > 0
-  end, 100)
-  out.fold = { method = vim.wo.foldmethod, expr = tostring(vim.wo.foldexpr) }
-  out.fold.closed_on_open = vim.fn.foldclosed(fold_line)
-  vim.cmd("normal! zM")
-  out.fold.first, out.fold.last = vim.fn.foldclosed(fold_line), vim.fn.foldclosedend(fold_line)
-  out.fold.text = vim.fn.foldtextresult(fold_line)
-  vim.cmd("normal! zR")
-  out.fold.after_zR = vim.fn.foldclosed(fold_line)
-end
-
 -- With PROBE_RELOAD="text": another process replaces the file's content;
--- the buffer must follow with no focus change or :checktime.
+-- the buffer, in the background, must follow with no focus change or
+-- :checktime.
 local reload = os.getenv("PROBE_RELOAD")
 if reload then
+  vim.cmd("hide enew")
   vim.system({ "sh", "-c", 'printf "%s\\n" "$1" > "$2"', "sh", reload, vim.api.nvim_buf_get_name(buf) }):wait()
   vim.wait(5000, function()
     return vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == reload

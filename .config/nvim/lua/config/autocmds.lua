@@ -65,13 +65,14 @@ vim.api.nvim_create_autocmd("BufReadPost", {
 
 local autoread_group = vim.api.nvim_create_augroup("AutoRead", { clear = true })
 
--- No :checktime autocmd: 'autoread' watches the files itself (0.13+), and
--- Neovim checks them on FocusGained too.
+-- No :checktime autocmd: 'autoread' watches the files itself (0.13+). Where
+-- watching does not work (WSL's /mnt/c), Neovim still checks when it gets the
+-- focus and when you switch to the buffer.
 vim.api.nvim_create_autocmd("FileChangedShellPost", {
   group = autoread_group,
   pattern = "*",
-  callback = function()
-    vim.notify("File reloaded: " .. vim.fn.expand("%"), vim.log.levels.WARN)
+  callback = function(args) -- Not "%": the file may be in a background buffer
+    vim.notify("File reloaded: " .. vim.fn.fnamemodify(args.file, ":~:."), vim.log.levels.WARN)
   end,
   desc = "Notify when file is auto-reloaded"
 })

@@ -362,6 +362,12 @@ expect "Go: gopls' fold ranges, open at first; zM closes, zR opens" "$out" \
     '.fold.method == "expr" and (.fold.expr | test("lsp")) and .fold.closed_on_open == -1 and .fold.first == 3 and .fold.after_zR == -1'
 expect "fold text: first line and the number of hidden lines" "$out" \
     '.fold.text | (startswith("func f() int {") and test(" 4 lines$"))'
+expect "gopls stopped: back to treesitter folds" "$out" '(.fold.stopped.expr | test("treesitter")) and .fold.stopped.level > 0'
+out="$(PROBE_HIDE=1 PROBE_FOLD=3 probe "$s/go" fold.go "gopls")"
+expect "a buffer shown only after gopls attached gets its folds" "$out" '.fold.expr | test("lsp")'
+{ printf '{ "a": [%s 1],\n' "$(printf '1,%.0s' {1..8000})"; printf '  "k%s": 1,\n' {1..60}; printf '  "z": 1\n}\n'; } > "$s/yaml/long.json"
+out="$(PROBE_FOLD=1 probe "$s/yaml" long.json "")"
+expect "fold text of a 16 kB line is quick" "$out" '.treesitter and (.fold.text | test(" lines$")) and .fold.text_ms < 200'
 printf 'a:\n  b: 1\n  c: 2\nd: 3\n' > "$s/yaml/fold.yaml"
 out="$(PROBE_FOLD=1 PROBE_WAIT_MS=0 PROBE_SETTLE_MS=0 probe "$s/yaml" fold.yaml "")"
 expect "YAML: the block folds" "$out" '.fold.first == 1 and .fold.last == 3 and (.fold.text | test("^a:.*2 lines$"))'
@@ -374,7 +380,7 @@ echo "== files changed on disk, directories, yank =="
 printf 'before\n' > "$s/txt/reload.txt"
 out="$(PROBE_RELOAD=after probe "$s/txt" reload.txt "")"
 expect "a file changed by another process reloads by itself, with a notice" "$out" \
-    '.reloaded and ([.notifications[] | select(.msg | test("File reloaded"))] | length > 0)'
+    '.reloaded and ([.notifications[] | select(.msg | test("File reloaded: .*reload.txt"))] | length > 0)'
 expect "the yank highlight uses no deprecated function" "$out" '.yank_deprecated == []'
 dir_ft="$(cd "$s" && XDG_CONFIG_HOME="$WORK/config" MISE_CONFIG_DIR="$MISE_DIR" timeout 60 nvim --headless txt \
     -c 'lua vim.wait(1000, function() return vim.bo.filetype == "oil" end) io.stdout:write(vim.bo.filetype)' -c 'qa!' 2>/dev/null)"

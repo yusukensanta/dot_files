@@ -74,6 +74,7 @@ return {
     opts = { servers = {} },
     config = function(_, opts)
       require("helpers.lsp").setup_attach()
+      require("helpers.folds").setup()
       for name, server in pairs(opts.servers) do
         if server then
           if next(server) then

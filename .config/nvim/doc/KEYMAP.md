@@ -382,6 +382,7 @@ Requires `gh` CLI authenticated. Uses fzf-lua as picker.
 | `<space>o` | n | Open Oil file manager |
 
 > Opening a directory (`nvim DIR`, `:edit DIR`) opens Oil too.
+> Oil turns netrw off, so `:edit scp://…` does not work; for files over SSH use `:edit oil-ssh://user@host/path/`.
 
 > Inside Oil buffer:
 

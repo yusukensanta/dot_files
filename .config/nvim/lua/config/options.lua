@@ -70,7 +70,7 @@ local options = {
   confirm = true,      -- Confirm before closing unsaved files
   foldlevel = 99,      -- Start with all folds open
   foldlevelstart = 99, -- Start with all folds open
-  -- Treesitter folds; helpers/lsp.lua switches to the language server's fold
+  -- Treesitter folds; helpers/folds.lua switches to the language server's fold
   -- ranges in buffers whose server has them.
   foldmethod = "expr",
   foldexpr = "v:lua.vim.treesitter.foldexpr()",

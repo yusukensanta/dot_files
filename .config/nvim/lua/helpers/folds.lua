@@ -1,12 +1,57 @@
 -- Folding with Neovim's own pieces: config/options.lua sets the options
--- (treesitter folds by default), helpers/lsp.lua switches a buffer to its
--- language server's fold ranges, and this file draws the closed fold.
+-- (treesitter folds by default); this file switches a buffer to its language
+-- server's fold ranges and draws the closed fold.
 local M = {}
+
+local LSP_EXPR = "v:lua.vim.lsp.foldexpr()"
+
+-- Fold the buffer, in every window showing it, with its language server where
+-- one has fold ranges, else as options.lua says. leaving: the id of a client
+-- that is detaching (still listed during LspDetach).
+local function choose_source(buf, leaving)
+  local has_lsp = vim.iter(vim.lsp.get_clients({ bufnr = buf, method = "textDocument/foldingRange" })):any(function(c)
+    return c.id ~= leaving
+  end)
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    -- [win][0]: for this buffer only, not for what the window shows next.
+    local wo = vim.wo[win][0]
+    if has_lsp then
+      wo.foldexpr = LSP_EXPR
+    elseif wo.foldexpr == LSP_EXPR then
+      wo.foldexpr = vim.go.foldexpr
+    end
+  end
+end
+
+--- Registers the autocmds. Called once by the LSP core spec.
+function M.setup()
+  local group = vim.api.nvim_create_augroup("LspFolds", { clear = true })
+  -- BufWinEnter: the server may attach while no window shows the buffer.
+  vim.api.nvim_create_autocmd({ "LspAttach", "BufWinEnter" }, {
+    group = group,
+    callback = function(args)
+      choose_source(args.buf)
+    end,
+  })
+  vim.api.nvim_create_autocmd("LspDetach", {
+    group = group,
+    callback = function(args)
+      choose_source(args.buf, args.data.client_id)
+    end,
+  })
+end
+
+-- Colouring takes time quadratic in the line's length, on every redraw.
+local MAX_COLOURED = 1000
 
 -- The line as { text, highlight groups } chunks, coloured as in the open
 -- buffer where treesitter highlights it.
 local function line_chunks(buf, row)
   local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
+  local tab = (" "):rep(vim.bo[buf].tabstop) -- A tab would show as ^I in fold text.
+  if #line > MAX_COLOURED then
+    return { { (line:gsub("\t", tab)) } }
+  end
   local spans, edges = {}, { [0] = true, [#line] = true }
   for _, c in ipairs(vim.treesitter.get_captures(buf, row)) do
     -- Names starting with "_" are internal to the query; spell is no colour.
@@ -22,7 +67,6 @@ local function line_chunks(buf, row)
   local cols = vim.tbl_keys(edges)
   table.sort(cols)
 
-  local tab = (" "):rep(vim.bo[buf].tabstop)
   local chunks = {}
   for i = 1, #cols - 1 do
     local from, to, hls = cols[i], cols[i + 1], {}
@@ -31,7 +75,6 @@ local function line_chunks(buf, row)
         hls[#hls + 1] = s.hl
       end
     end
-    -- A tab would show as ^I in fold text.
     chunks[#chunks + 1] = { (line:sub(from + 1, to):gsub("\t", tab)), hls }
   end
   return chunks

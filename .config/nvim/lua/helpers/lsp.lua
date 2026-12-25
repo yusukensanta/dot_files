@@ -1,5 +1,5 @@
 -- What every language server gets on attach, whatever the language:
--- keymaps, inlay hints and folds. Language-specific attach behaviour lives in that
+-- keymaps and inlay hints. Language-specific attach behaviour lives in that
 -- language's lua/plugins/lang/<language>.lua.
 local M = {}
 
@@ -54,13 +54,6 @@ function M.setup_attach()
       -- ...) show them from the start; <leader>uh toggles per buffer.
       if client:supports_method("textDocument/inlayHint") then
         vim.lsp.inlay_hint.enable(true, { bufnr = args.buf })
-      end
-      -- The server's fold ranges instead of treesitter's (options.lua).
-      -- [win][0]: for this buffer only, not for what the window shows next.
-      if client:supports_method("textDocument/foldingRange") then
-        for _, win in ipairs(vim.fn.win_findbuf(args.buf)) do
-          vim.wo[win][0].foldexpr = "v:lua.vim.lsp.foldexpr()"
-        end
       end
     end,
   })
