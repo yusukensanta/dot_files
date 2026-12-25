@@ -120,6 +120,7 @@ if os.getenv("PROBE_KEYMAPS") == "1" then
     { "n", "<Space>ss" }, { "n", "<Space>sS" }, { "n", "<Space>sz" }, { "n", "<Space>sn" }, { "n", "<Space>sb" },
     { "n", "<Space>un" }, { "n", "<Space>uN" }, { "n", "<Space>us" }, { "n", "<Space>uS" }, { "n", "<Space>uz" },
     { "n", "<Space>ao" }, { "n", "<Space>uu" },
+    { "n", "<Space>gg" }, { "n", "<Space>gs" }, { "n", "zK" },
   }
   out.maps = {}
   for _, k in ipairs(keys) do
@@ -129,7 +130,72 @@ if os.getenv("PROBE_KEYMAPS") == "1" then
   local tabs = #vim.api.nvim_list_tabpages()
   vim.api.nvim_feedkeys(vim.keycode("<Space><Tab>"), "x", false)
   out.tabs_opened = #vim.api.nvim_list_tabpages() - tabs
+  vim.cmd("tabclose")
+
+  -- <Esc> also drops the multicursors (0.13's default <C-l> does; that key
+  -- is window navigation here).
+  local mc_ns = vim.api.nvim_create_namespace("nvim.multicursor")
+  vim.api.nvim_buf_set_extmark(buf, mc_ns, 0, 0, {})
+  out.cursors_before_esc = #vim.api.nvim_buf_get_extmarks(buf, mc_ns, 0, -1, {})
+  vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "x", false)
+  out.cursors_after_esc = #vim.api.nvim_buf_get_extmarks(buf, mc_ns, 0, -1, {})
+
+  -- <Space>ud asks for both paths; cancelling either opens nothing.
+  local opened = {}
+  package.loaded["difftool"] = { open = function(l, r) opened[#opened + 1] = { l, r } end }
+  local input, answers = vim.ui.input, {}
+  vim.ui.input = function(_, on_confirm) on_confirm(table.remove(answers, 1)) end
+  answers = { "dir one", "dir two" }
+  vim.api.nvim_feedkeys(vim.keycode("<Space>ud"), "x", false)
+  answers = { "dir one" }
+  vim.api.nvim_feedkeys(vim.keycode("<Space>ud"), "x", false)
+  vim.ui.input = input
+  out.difftool_opened = opened
+
+  -- <Space>li opens the LSP health report.
+  vim.api.nvim_feedkeys(vim.keycode("<Space>li"), "x", false)
+  vim.wait(10000, function() -- The report is filled in asynchronously.
+    return vim.bo.filetype == "checkhealth"
+  end, 50)
+  out.li_filetype = vim.bo.filetype
+  vim.cmd("bwipeout!")
 end
+
+-- With PROBE_FOLD="line": wait for a fold there, close all folds with zM and
+-- record that fold and its text; then open all with zR.
+local fold_line = tonumber(os.getenv("PROBE_FOLD") or "")
+if fold_line then
+  vim.wait(10000, function()
+    return vim.fn.foldlevel(fold_line) > 0
+  end, 100)
+  out.fold = { method = vim.wo.foldmethod, expr = tostring(vim.wo.foldexpr) }
+  out.fold.closed_on_open = vim.fn.foldclosed(fold_line)
+  vim.cmd("normal! zM")
+  out.fold.first, out.fold.last = vim.fn.foldclosed(fold_line), vim.fn.foldclosedend(fold_line)
+  out.fold.text = vim.fn.foldtextresult(fold_line)
+  vim.cmd("normal! zR")
+  out.fold.after_zR = vim.fn.foldclosed(fold_line)
+end
+
+-- With PROBE_RELOAD="text": another process replaces the file's content;
+-- the buffer must follow with no focus change or :checktime.
+local reload = os.getenv("PROBE_RELOAD")
+if reload then
+  vim.system({ "sh", "-c", 'printf "%s\\n" "$1" > "$2"', "sh", reload, vim.api.nvim_buf_get_name(buf) }):wait()
+  vim.wait(5000, function()
+    return vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == reload
+  end, 50)
+  out.reloaded = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == reload
+end
+
+-- Yanking (the highlight autocmd) uses nothing Neovim has deprecated.
+local deprecated, deprecate = {}, vim.deprecate
+vim.deprecate = function(name)
+  deprecated[#deprecated + 1] = name
+end
+vim.cmd("silent normal! yy")
+vim.deprecate = deprecate
+out.yank_deprecated = deprecated
 
 -- With PROBE_REFJUMP="line,col": put the cursor there, let snacks.words
 -- highlight the LSP references to the symbol under it, then press ]u and [u

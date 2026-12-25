@@ -85,7 +85,7 @@ return {
     end,
     keys = {
       { "<leader>lr", "<cmd>lsp restart<cr>", desc = "LSP: restart server" },
-      { "<leader>li", "<cmd>lsp info<cr>", desc = "LSP: server info" },
+      { "<leader>li", "<cmd>checkhealth vim.lsp<cr>", desc = "LSP: server info" },
     },
   },
 }
