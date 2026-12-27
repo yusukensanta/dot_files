@@ -29,7 +29,6 @@ return {
       { "<leader>gp",  "<cmd>Neogit push<cr>",   desc = "Neogit - Push" },
       { "<leader>gl",  "<cmd>Neogit log<cr>",    desc = "Neogit - Log" },
       { "<leader>gbr", "<cmd>Neogit branch<cr>", desc = "Neogit - Branch" },
-      { "<leader>gs",  "<cmd>Neogit<cr>",        desc = "Neogit - Status" },
     },
   },
   {

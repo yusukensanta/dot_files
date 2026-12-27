@@ -314,7 +314,7 @@ expect "Select mode: < > <Space> are typed as text (snippet placeholders)" "$out
     '[.maps["s <"], .maps["s >"], .maps["s <Space>"]] == ["", "", ""]'
 expect "Visual mode: < reselects, <Space> is the leader" "$out" \
     '.maps["x <"] == "Indent left and reselect" and (.maps["x <Space>"] | ascii_downcase) == "<nop>"'
-expect "<Esc> clears the search highlight" "$out" '.maps["n <Esc>"] == "Keymaps - Clear search highlight"'
+expect "<Esc> clears the search highlight" "$out" '.maps["n <Esc>"] == "Keymaps - Clear search highlight and multicursors"'
 expect "<C-t> <C-n> <C-p> L <M-l> are Neovim's own again" "$out" \
     '[.maps["n <C-T>"], .maps["n <C-N>"], .maps["n <C-P>"], .maps["n L"], .maps["i <M-l>"]] == ["", "", "", "", ""]'
 expect "]t [t ]T [T are Neovim's tag navigation" "$out" \
@@ -344,11 +344,47 @@ expect "<Space>s is search/replace only (grug-far on sr/sw)" "$out" \
     '.maps["n <Space>sr"] == "Search and replace (project)" and .maps["x <Space>sr"] == "Search and replace: selection" and .maps["n <Space>sw"] == "Search and replace: word under cursor" and ([.maps["n <Space>ss"], .maps["n <Space>sS"], .maps["n <Space>sz"], .maps["n <Space>sn"], .maps["n <Space>sb"]] == ["", "", "", "", ""])'
 expect "snacks notifier/scratch/zen under <Space>u" "$out" \
     '.maps["n <Space>un"] == "Snacks: notification history" and .maps["n <Space>uN"] == "Snacks: dismiss notifications" and .maps["n <Space>us"] == "Snacks: toggle scratch buffer" and .maps["n <Space>uS"] == "Snacks: select scratch buffer" and .maps["n <Space>uz"] == "Snacks: zen mode"'
+expect "Neogit status is on <Space>gg only, no fold peek on zK" "$out" \
+    '.maps["n <Space>gg"] == "Neogit - Open" and .maps["n <Space>gs"] == "" and .maps["n zK"] == ""'
+expect "<Esc> clears multicursors" "$out" '.cursors_before_esc == 1 and .cursors_after_esc == 0'
+expect "<Space>ud asks for two paths; cancelling opens nothing" "$out" '.difftool_opened == [["dir one", "dir two"]]'
+expect "<Space>li opens the LSP health report" "$out" '.li_filetype == "checkhealth"'
 expect "Undotree stays on <Space>uu" "$out" '.maps["n <Space>uu"] == "Undotree - Toggle undo history"'
 printf 'import os\n\nprint(os.sep)\nprint(os.name)\n' > "$s/py/refs.py"
 out="$(PROBE_REFJUMP=1,7 probe "$s/py" refs.py "basedpyright,ruff")"
 expect "]u from os on line 1 lands on line 3, [u comes back to line 1" "$out" \
     '.ref_count == 3 and .after_next == 3 and .after_prev == 1'
+
+echo "== folding (built-in: language server, else treesitter) =="
+printf 'package main\n\nfunc f() int {\n\tif true {\n\t\treturn 1\n\t}\n\treturn 2\n}\n' > "$s/go/fold.go"
+out="$(PROBE_FOLD=3 probe "$s/go" fold.go "gopls")"
+expect "Go: gopls' fold ranges, open at first; zM closes, zR opens" "$out" \
+    '.fold.method == "expr" and (.fold.expr | test("lsp")) and .fold.closed_on_open == -1 and .fold.first == 3 and .fold.after_zR == -1'
+expect "fold text: first line and the number of hidden lines" "$out" \
+    '.fold.text | (startswith("func f() int {") and test(" 4 lines$"))'
+expect "gopls stopped: back to treesitter folds" "$out" '(.fold.stopped.expr | test("treesitter")) and .fold.stopped.level > 0'
+out="$(PROBE_HIDE=1 PROBE_FOLD=3 probe "$s/go" fold.go "gopls")"
+expect "a buffer shown only after gopls attached gets its folds" "$out" '.fold.expr | test("lsp")'
+{ printf '{ "a": [%s 1],\n' "$(printf '1,%.0s' {1..8000})"; printf '  "k%s": 1,\n' {1..60}; printf '  "z": 1\n}\n'; } > "$s/yaml/long.json"
+out="$(PROBE_FOLD=1 probe "$s/yaml" long.json "")"
+expect "fold text of a 16 kB line is quick" "$out" '.treesitter and (.fold.text | test(" lines$")) and .fold.text_ms < 200'
+printf 'a:\n  b: 1\n  c: 2\nd: 3\n' > "$s/yaml/fold.yaml"
+out="$(PROBE_FOLD=1 PROBE_WAIT_MS=0 PROBE_SETTLE_MS=0 probe "$s/yaml" fold.yaml "")"
+expect "YAML: the block folds" "$out" '.fold.first == 1 and .fold.last == 3 and (.fold.text | test("^a:.*2 lines$"))'
+printf '# One\n\ntext\n\n# Two\n\nmore\n' > "$s/md/fold.md"
+out="$(PROBE_FOLD=1 probe "$s/md" fold.md "")"
+expect "Markdown, no language server: treesitter folds the section" "$out" \
+    '.clients == [] and (.fold.expr | test("treesitter")) and .fold.first == 1 and .fold.after_zR == -1'
+
+echo "== files changed on disk, directories, yank =="
+printf 'before\n' > "$s/txt/reload.txt"
+out="$(PROBE_RELOAD=after probe "$s/txt" reload.txt "")"
+expect "a file changed by another process reloads by itself, with a notice" "$out" \
+    '.reloaded and ([.notifications[] | select(.msg | test("File reloaded: .*reload.txt"))] | length > 0)'
+expect "the yank highlight uses no deprecated function" "$out" '.yank_deprecated == []'
+dir_ft="$(cd "$s" && XDG_CONFIG_HOME="$WORK/config" MISE_CONFIG_DIR="$MISE_DIR" timeout 60 nvim --headless txt \
+    -c 'lua vim.wait(1000, function() return vim.bo.filetype == "oil" end) io.stdout:write(vim.bo.filetype)' -c 'qa!' 2>/dev/null)"
+expect "nvim DIR opens Oil, not the built-in directory browser" "{\"ft\": \"$dir_ft\"}" '.ft == "oil"'
 
 echo "== supply-chain pins =="
 lsp_lua="$REPO_ROOT/.config/nvim/lua/plugins/lsp.lua"

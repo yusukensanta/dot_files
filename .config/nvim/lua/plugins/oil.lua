@@ -2,8 +2,9 @@ return {
   {
     "stevearc/oil.nvim",
     dependencies = { "nvim-tree/nvim-web-devicons" },
-    -- On-demand: only its own <leader>o keymap opens it (lazy.nvim sets the
-    -- mapping and loads the plugin on first use).
+    -- At startup, not on its key: it replaces Neovim's built-in directory
+    -- browser (0.13+), so `nvim DIR` and :edit DIR open Oil too.
+    lazy = false,
     keys = {
       { "<leader>o", "<cmd>Oil<CR>", desc = "Oil - Open file manager" },
     },
