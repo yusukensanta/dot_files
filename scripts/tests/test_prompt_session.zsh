@@ -71,12 +71,29 @@ check "stale cache: old text is still shown" "$DOTFILES_AWS_SESSION" " dev 3H 25
 wait_calls aws
 check "stale cache: refresh started" "$(<$work/aws.calls)" run
 
-# The cache file name must be the one the real script writes.
-rm -f "$cache"/aws-*
-"$config/starship/aws_session.sh" >/dev/null
-repeat 50; do [[ -s "$cache/aws-team_dev_x.cache" ]] && break; sleep 0.1; done
+# The cache file name must be the one the real script writes, also for
+# accented letters in a UTF-8 locale.
+for AWS_PROFILE in 'team/dev x' 'dév'; do
+    for LC_ALL in C en_US.UTF-8; do
+        export LC_ALL
+        rm -f "$cache"/aws-*.cache(N)
+        "$config/starship/aws_session.sh" >/dev/null
+        repeat 50; do written=("$cache"/aws-*.cache(N)); (( $#written )) && break; sleep 0.1; done
+        _dotfiles_session_precmd
+        check "reads the cache file aws_session.sh writes ($AWS_PROFILE, $LC_ALL)" \
+            "$DOTFILES_AWS_SESSION" " $AWS_PROFILE: no session"
+    done
+done
+unset LC_ALL
+
+# Not exported: aws does not see it either.
+typeset +x AWS_PROFILE
 _dotfiles_session_precmd
-check "reads the cache file aws_session.sh writes" "$DOTFILES_AWS_SESSION" " team/dev x: no session"
+check "an AWS_PROFILE that is not exported counts as no profile" "$DOTFILES_AWS_SESSION" " no profile"
+export AWS_DEFAULT_PROFILE=dev
+print -rn -- " dev 1H 0m" > "$cache/aws-dev.cache"
+_dotfiles_session_precmd
+check "AWS_DEFAULT_PROFILE is used without AWS_PROFILE" "$DOTFILES_AWS_SESSION" " dev 1H 0m"
 
 # What starship renders. A [custom] module would start a process again.
 custom=$(grep -cE '^\[custom|\{custom\.' "$config/starship.toml")

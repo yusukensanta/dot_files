@@ -26,7 +26,8 @@ if [[ -z "$profile" ]]; then
   exit 0
 fi
 
-safe_profile="${profile//[^A-Za-z0-9_.-]/_}"
+# Same file name as _dotfiles_aws_cache_name in 45-prompt-session.zsh.
+safe_profile="$(LC_ALL=C; printf '%s' "${profile//[^A-Za-z0-9_.-]/_}")"
 # shellcheck source=lib/session_cache.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/session_cache.sh"
 cache_file="$(session_cache_dir)/aws-${safe_profile}.cache"

@@ -39,16 +39,25 @@ _dotfiles_session_segment() {
     fi
 }
 
+# $1=AWS profile -> $REPLY is its cache file name, the one aws_session.sh
+# uses. LC_ALL=C there and here: in other locales bash and zsh disagree on
+# whether A-Z includes accented letters.
+_dotfiles_aws_cache_name() {
+    local LC_ALL=C
+    REPLY="aws-${1//[^A-Za-z0-9_.-]/_}.cache"
+}
+
 _dotfiles_session_precmd() {
     local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/starship-session"
     local script_dir="${XDG_CONFIG_HOME:-$HOME/.config}/starship"
-    local profile="${AWS_PROFILE:-${AWS_DEFAULT_PROFILE:-}}"
-    local REPLY
+    local profile= REPLY
+    # Only exported variables: aws and aws_session.sh do not see the others.
+    [[ ${(t)AWS_DEFAULT_PROFILE} == *export* ]] && profile=$AWS_DEFAULT_PROFILE
+    [[ ${(t)AWS_PROFILE} == *export* && -n "$AWS_PROFILE" ]] && profile=$AWS_PROFILE
 
     if [[ -n "$profile" ]]; then
-        # Same file name as in aws_session.sh.
-        _dotfiles_session_segment \
-            "$cache_dir/aws-${profile//[^A-Za-z0-9_.-]/_}.cache" "$script_dir/aws_session.sh"
+        _dotfiles_aws_cache_name "$profile"
+        _dotfiles_session_segment "$cache_dir/$REPLY" "$script_dir/aws_session.sh"
         export DOTFILES_AWS_SESSION="$REPLY"
     else
         export DOTFILES_AWS_SESSION=' no profile'
