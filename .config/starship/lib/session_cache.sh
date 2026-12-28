@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# session_cache.sh — stale-while-revalidate caching for starship custom
-# command modules.
+# session_cache.sh — stale-while-revalidate caching for the AWS/gcloud
+# session segments of the prompt. The prompt itself only reads the cache
+# files (.config/zsh/45-prompt-session.zsh) and runs the scripts that use
+# this library in the background.
 #
-# Not a naive fixed-TTL cache: starship silently drops a module that hits
-# its command_timeout, with no fallback, so a slow-but-valid result looks
-# identical to "nothing to show" — stale-while-revalidate avoids ever
-# blocking on a live recompute. And a naive cache's unconditional write
+# Not a naive fixed-TTL cache: that would block on a live recompute whenever
+# the value is too old. And a naive cache's unconditional write
 # lets one transient compute() failure (a locked db, a momentarily
 # unreadable dir) stomp a good cached value with an empty one — the
 # write-guard in session_cache_refresh_in_background below exists
@@ -20,9 +20,8 @@
 # A cold cache (the first render for a cache key) does NOT run compute()
 # in the foreground: it prints the placeholder (default " …") and fills
 # the cache in the background, so this never takes longer than a cache
-# read — even when compute() is slow (huge ~/.aws/cli/cache, a stalled
-# machine) — and starship's command_timeout can't fire and print a
-# "[WARN] ... timed out" over the prompt. The next render has the value.
+# read, even when compute() is slow (huge ~/.aws/cli/cache, a stalled
+# machine). The next render has the value.
 #
 # Requires: bash (BASH_SOURCE), find, mkdir, mv — no GNU-only flags, so
 # portable to macOS too.
@@ -82,8 +81,8 @@ session_cache_refresh_in_background() {
   mkdir "$lock_dir" 2>/dev/null || return 0
 
   # Both stdout and stderr are redirected here, on the subshell that gets
-  # backgrounded, not left inherited: the caller's own stdout is likely a
-  # pipe starship is reading (or about to finish reading), and a
+  # backgrounded, not left inherited: the caller's own stdout may be a
+  # pipe someone is reading (or about to finish reading), and a
   # background grandchild still holding that pipe's write end open would
   # keep the reader waiting on it even after the foreground path has
   # already exited.

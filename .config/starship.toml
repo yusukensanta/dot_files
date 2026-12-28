@@ -1,14 +1,8 @@
-# custom.aws_session/gcloud_session (and the separator between them) are
-# stale-while-revalidate: they serve a cached value immediately and refresh
-# it in the background, including the very first render for a profile
-# (a "…" placeholder, filled in on a later render — see
-# lib/session_cache.sh), so in normal use they return in low single-digit
-# ms and never approach this limit. 1000ms is headroom for the rest of the
-# prompt (git status on a large repo, language version detectors, etc.)
-# without letting a genuinely stuck command hang the prompt indefinitely
-# (that's what ignore_timeout would do — avoid it). When a command does hit
-# this limit, starship prints "[WARN] ... timed out" above the prompt and
-# drops that module; if you see that, run `starship timings`.
+# Limit for the commands starship itself runs (git, language version
+# detectors). A command that passes it prints "[WARN] ... timed out" above the
+# prompt and its module is dropped; if you see that, run `starship timings`.
+# The AWS/gcloud segments are not affected: they are environment variables set
+# by .config/zsh/45-prompt-session.zsh, so starship starts no process for them.
 command_timeout = 1000
 
 format = """
@@ -30,7 +24,7 @@ $time\
 $cmd_duration\
 [ ](fg:#1d2230)\
 $fill\
-${custom.aws_session}${custom.aws_gcloud_separator}${custom.gcloud_session}\
+${env_var.DOTFILES_AWS_SESSION}[ │](fg:#ffffff)${env_var.DOTFILES_GCLOUD_SESSION}\
 \n$character"""
 
 [fill]
@@ -93,25 +87,11 @@ min_time = 0
 style = "bg:#1d2230"
 format = '[[  $duration ](fg:#a0a9cb bg:#1d2230)]($style)'
 
-[custom.aws_session]
-# exec, not `bash "$path"`: the scripts are already executable, so this
-# replaces the wrapping shell instead of forking a second process under it.
-command = 'exec "$HOME/.config/starship/aws_session.sh"'
-when = true
-shell = ["bash", "--noprofile", "--norc"]
+# Do not turn these into [custom] modules: see 45-prompt-session.zsh.
+[env_var.DOTFILES_AWS_SESSION]
 style = "bg:#e0af68 fg:#1d2230"
-format = '[[$output](fg:#1d2230 bg:#e0af68)]($style)'
+format = '[$env_value]($style)'
 
-[custom.aws_gcloud_separator]
-command = 'exec "$HOME/.config/starship/aws_gcloud_separator.sh"'
-when = true
-shell = ["bash", "--noprofile", "--norc"]
-style = "fg:#ffffff"
-format = '[$output]($style)'
-
-[custom.gcloud_session]
-command = 'exec "$HOME/.config/starship/gcloud_session.sh"'
-when = true
-shell = ["bash", "--noprofile", "--norc"]
+[env_var.DOTFILES_GCLOUD_SESSION]
 style = "bg:#9ece6a fg:#1d2230"
-format = '[[$output](fg:#1d2230 bg:#9ece6a)]($style)'
+format = '[$env_value]($style)'

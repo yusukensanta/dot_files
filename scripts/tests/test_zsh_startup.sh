@@ -118,6 +118,13 @@ else
 fi
 echo
 
+echo "--- prompt: AWS/gcloud session segments never wait for a process ---"
+session_out="$(zsh -f "$REPO_ROOT/scripts/tests/test_prompt_session.zsh" "$XDG_CONFIG_HOME" 2>&1)"
+session_rc=$?
+printf '%s\n' "$session_out"
+[[ "$session_rc" -eq 0 ]] || fail "prompt session segments (see the lines above)"
+echo
+
 echo "--- warm-up run (populates sheldon/starship/fzf caches) ---"
 zsh -i -c exit >/dev/null 2>&1
 echo "done"

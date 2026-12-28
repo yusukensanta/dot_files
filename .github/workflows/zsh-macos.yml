@@ -15,6 +15,8 @@ on:
     paths:
       - '.config/zsh/**'
       - '.config/sheldon/**'
+      - '.config/starship/**'
+      - '.config/starship.toml'
       - '.zshrc'
       - '.zshenv'
       - 'scripts/install_zsh_tools.sh'
@@ -23,11 +25,14 @@ on:
       - 'scripts/tests/zsh_pty_check.py'
       - 'claude/scripts/pyrun'
       - 'scripts/tests/test_abbr_expand.zsh'
+      - 'scripts/tests/test_prompt_session.zsh'
       - '.github/workflows/zsh-macos.yml'
   pull_request:
     paths:
       - '.config/zsh/**'
       - '.config/sheldon/**'
+      - '.config/starship/**'
+      - '.config/starship.toml'
       - '.zshrc'
       - '.zshenv'
       - 'scripts/install_zsh_tools.sh'
@@ -36,6 +41,7 @@ on:
       - 'scripts/tests/zsh_pty_check.py'
       - 'claude/scripts/pyrun'
       - 'scripts/tests/test_abbr_expand.zsh'
+      - 'scripts/tests/test_prompt_session.zsh'
       - '.github/workflows/zsh-macos.yml'
   workflow_dispatch: {}
 
