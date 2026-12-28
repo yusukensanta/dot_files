@@ -352,15 +352,14 @@ run_starship_script() {
     fi
 }
 
-test_starship_separator_independent_of_sessions() {
-    local desc="separator is always shown, regardless of AWS or gcloud state; gcloud is not gated on AWS"
+test_gcloud_session_independent_of_aws() {
+    local desc="gcloud is not gated on AWS: it shows for every AWS state, and is silent only when gcloud was never set up"
     local root; root="$(mktemp -d)"
     local home="$root/home" tmp="$root/tmp"
     mkdir -p "$home/.aws" "$home/.config/gcloud"
     local good=true
 
-    # No profile / profile without a session / expired / live: the separator
-    # prints identically every time, and gcloud shows regardless.
+    # No profile / profile without a session / expired / live.
     local state
     for state in none nosession expired live; do
         local profile=dev
@@ -370,14 +369,11 @@ test_starship_separator_independent_of_sessions() {
             expired) printf '[dev]\nx_security_token_expires = 2000-01-01T00:00:00Z\n' > "$home/.aws/credentials" ;;
             live) printf '[dev]\nx_security_token_expires = 2099-01-01T00:00:00Z\n' > "$home/.aws/credentials" ;;
         esac
-        [[ "$(run_starship_script "$home" "$tmp" "$profile" aws_gcloud_separator.sh)" == " │" ]] || { good=false; echo "    separator wrong for AWS state: $state"; }
         [[ -n "$(run_starship_script "$home" "$tmp" "$profile" gcloud_session.sh)" ]] || { good=false; echo "    gcloud hidden for AWS state: $state"; }
     done
 
-    # Separator stays even when gcloud was never set up (gcloud segment silent).
     rm -rf "$home/.config/gcloud"
     [[ -z "$(run_starship_script "$home" "$tmp" "" gcloud_session.sh)" ]] || good=false
-    [[ "$(run_starship_script "$home" "$tmp" "" aws_gcloud_separator.sh)" == " │" ]] || good=false
 
     rm -rf "$root"
     if $good; then ok "$desc"; else fail "$desc"; fi
@@ -391,7 +387,7 @@ wait_for_file() {
 }
 
 test_starship_first_render_shows_everything() {
-    local desc="cold cache: first render is a non-empty placeholder for AWS/gcloud (separator intact); once refreshed, real values show"
+    local desc="cold cache: first render is a non-empty placeholder for AWS/gcloud; once refreshed, real values show"
     local root; root="$(mktemp -d)"
     local home="$root/home" tmp="$root/tmp" d="$SCRIPTS_DIR/../.config/starship"
     mkdir -p "$home/.aws" "$home/.config/gcloud/configurations" "$tmp"
@@ -401,10 +397,9 @@ test_starship_first_render_shows_everything() {
     local e=(env -i PATH="$PATH" HOME="$home" TMPDIR="$tmp" AWS_PROFILE=dev)
     local good=true
     "${e[@]}" "$d/aws_session.sh" > "$root/a" &
-    "${e[@]}" "$d/aws_gcloud_separator.sh" > "$root/s" &
     "${e[@]}" "$d/gcloud_session.sh" > "$root/g" &
     wait
-    [[ -s "$root/a" && "$(<"$root/s")" == " │" && -s "$root/g" ]] || { good=false; echo "    cold render had an empty segment"; }
+    [[ -s "$root/a" && -s "$root/g" ]] || { good=false; echo "    cold render had an empty segment"; }
     # Background refresh fills the cache; the next render shows real values.
     wait_for_file "$home/.cache/starship-session/aws-dev.cache" || { good=false; echo "    aws cache never appeared"; }
     wait_for_file "$home/.cache/starship-session/gcloud.cache" || { good=false; echo "    gcloud cache never appeared"; }
@@ -2530,7 +2525,7 @@ test_gitignore_blocks_credential_paths
 test_zsh_history_permissions_hardened
 test_starship_cache_files_created_private
 test_workflows_least_privilege_and_pinned
-test_starship_separator_independent_of_sessions
+test_gcloud_session_independent_of_aws
 test_starship_first_render_shows_everything
 test_session_cache_cold_render_never_blocks
 

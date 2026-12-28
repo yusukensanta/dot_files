@@ -12,9 +12,8 @@
 # Requires: awk, sqlite3, date. gcloud itself isn't required — this only
 # reads files it leaves behind.
 #
-# Caching (stale-while-revalidate, see lib/session_cache.sh) exists so a
-# slow recompute can never block the prompt or get dropped by starship's
-# command_timeout.
+# Run in the background by .config/zsh/45-prompt-session.zsh when the cache
+# is stale; the prompt reads the cache file, not this script's output.
 set -uo pipefail
 
 # shellcheck source=lib/session_format.sh

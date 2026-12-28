@@ -13,9 +13,8 @@
 # need it. Neither aws-cli nor saml2aws themselves are required — this
 # only reads files they leave behind.
 #
-# Caching (stale-while-revalidate, see lib/session_cache.sh) exists so a
-# slow recompute can never block the prompt or get dropped by starship's
-# command_timeout.
+# Run in the background by .config/zsh/45-prompt-session.zsh when the cache
+# is stale; the prompt reads the cache file, not this script's output.
 set -uo pipefail
 
 # shellcheck source=lib/session_format.sh
@@ -27,7 +26,8 @@ if [[ -z "$profile" ]]; then
   exit 0
 fi
 
-safe_profile="${profile//[^A-Za-z0-9_.-]/_}"
+# Same file name as _dotfiles_aws_cache_name in 45-prompt-session.zsh.
+safe_profile="$(LC_ALL=C; printf '%s' "${profile//[^A-Za-z0-9_.-]/_}")"
 # shellcheck source=lib/session_cache.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/session_cache.sh"
 cache_file="$(session_cache_dir)/aws-${safe_profile}.cache"
